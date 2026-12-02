@@ -534,7 +534,7 @@ static void reduce(struct trial *tr, struct tape *interesting,
   }
 }
 
-static bool shrink(struct trial *tr, struct result outcome) {
+static void shrink(struct trial *tr, struct result outcome) {
   struct tape *t = tr->t;
 
   size_t size = tsize(t->len);
@@ -545,17 +545,10 @@ static bool shrink(struct trial *tr, struct result outcome) {
   interesting->cap = t->len;
   tcopy(interesting, t);
 
-  bool accepted;
-  // If our check fails, that suggests the predicate is not deterministic, thus
-  // we omit the reduction and return our result
-  if ((accepted = accept(tr, interesting, outcome))) {
-    reduce(tr, interesting, outcome);
-    tcopy(t, interesting);
-  }
+  reduce(tr, interesting, outcome);
+  tcopy(t, interesting);
 
   free(interesting);
-
-  return accepted;
 }
 
 /* Resolve our effective config for our properties */
@@ -641,7 +634,7 @@ static enum verdict check(struct config c, const struct property *prop) {
 
     // If we don't have replays, we don't shrink since we cannot verify if the
     // predicate is flaky.
-    if (!flaky && cfg.replays > 0) flaky = !shrink(&tr, outcome);
+    if (!flaky && cfg.replays > 0) shrink(&tr, outcome);
   }
 
   result_print(prop, cfg, &outcome, tr.s, flaky);
