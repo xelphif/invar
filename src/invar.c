@@ -639,7 +639,7 @@ static enum verdict check(struct config c, const struct property *prop) {
 
   result_print(prop, cfg, &outcome, tr.s, flaky);
 
-  if (outcome.v == FAIL) exhibit(&tr);
+  if (outcome.v == FAIL && !flaky) exhibit(&tr);
 
   shmfree(shm, cfg.capacity);
 
