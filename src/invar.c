@@ -498,8 +498,6 @@ static bool accept(struct trial *tr, struct tape *interesting,
                    struct result base) {
   struct tape *t = tr->t;
 
-  tcopy(t, interesting);
-
   bool accepted;
   if ((accepted = resultcmp(base, execute(replay, tr)))) {
     tcopy(interesting, t);
@@ -509,6 +507,16 @@ static bool accept(struct trial *tr, struct tape *interesting,
   return accepted;
 }
 
+static bool probe(struct trial *tr, struct tape *interesting,
+                  struct result base, size_t i, uint64_t w) {
+  struct tape *t = tr->t;
+
+  tcopy(t, interesting);
+  t->w[i] = w;
+
+  return accept(tr, interesting, base);
+}
+
 static void reduce(struct trial *tr, struct tape *interesting,
                    struct result base) {
   for (size_t i = 0; i < interesting->len; i++) {
@@ -516,21 +524,18 @@ static void reduce(struct trial *tr, struct tape *interesting,
 
     uint64_t hi = interesting->w[i];
 
-    interesting->w[i] = 0;
-    if (accept(tr, interesting, base)) continue;
+    if (probe(tr, interesting, base, i, 0)) continue;
 
     // binary search lowest passing word
     uint64_t lo = 1;
     while (lo < hi) {
-      uint64_t mid      = lo + (hi - lo) / 2;
-      interesting->w[i] = mid;
-      if (accept(tr, interesting, base))
+      uint64_t mid = lo + (hi - lo) / 2;
+
+      if (probe(tr, interesting, base, i, mid))
         hi = mid;
       else
         lo = mid + 1;
     }
-
-    interesting->w[i] = hi;
   }
 }
 
