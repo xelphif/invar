@@ -751,7 +751,7 @@ int verify(const struct specification *spec) {
   int ac[3] = {0};
 
   // Calculate effective config based on the following precedence:
-  // prop -> spec -> defaults
+  // prop -> defaults
   const struct config defaults = {
       .seed       = getseed(),
       .iterations = PROP_DEFAULT_ITER,
@@ -759,14 +759,12 @@ int verify(const struct specification *spec) {
       .capacity   = TAPE_DEFAULT_CAP,
   };
 
-  struct config c = overlay(defaults, spec->cfg);
-
   printf("Verifying '%s' specification with seed 0x%016" PRIx64 "\n",
-         spec->name, c.seed);
+         spec->name, defaults.seed);
 
   for (const struct property *prop = spec->props; prop->predicate != NULL;
        prop++)
-    ac[check(c, prop)]++;
+    ac[check(defaults, prop)]++;
 
   result_print_summary(ac);
 

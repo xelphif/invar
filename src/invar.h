@@ -61,9 +61,7 @@ struct property {
  * specification: full definition of the properties of an object.
  */
 struct specification {
-  const char   *name;
-  struct config cfg;
-
+  const char            *name;
   const struct property *props;
 };
 
