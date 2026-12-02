@@ -94,6 +94,15 @@ PROPERTY(irrelevant_word) {
   return a <= 10;
 }
 
+PROPERTY(dependent_word) {
+  uint8_t a = draw_u32(ctx), b = draw_u8(ctx);
+
+  note(ctx, "a = %d", a);
+  note(ctx, "b = %d", b);
+
+  return !(a > 10 && (b != 0 || a < 50));
+}
+
 struct property props[] = {
     PROP(must_pass),
     PROP(must_fail_first),
@@ -107,6 +116,7 @@ struct property props[] = {
     PROP(must_be_flaky),
     PROP(two_relevant_words),
     PROP(irrelevant_word),
+    PROP(dependent_word),
     {0},
 
 };
