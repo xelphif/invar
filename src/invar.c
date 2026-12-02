@@ -527,14 +527,20 @@ static bool probe(struct trial *tr, struct tape *interesting,
   return accept(tr, interesting, base);
 }
 
-static void reduce(struct trial *tr, struct tape *interesting,
+static bool reduce(struct trial *tr, struct tape *interesting,
                    struct result base) {
+
+  bool reduced = false;
+
   for (size_t i = 0; i < interesting->len; i++) {
     if (interesting->w[i] == 0) continue;
 
     uint64_t hi = interesting->w[i];
 
-    if (probe(tr, interesting, base, i, 0)) continue;
+    if (probe(tr, interesting, base, i, 0)) {
+      reduced = true;
+      continue;
+    }
 
     // binary search for the smallest value of this word that still reproduces
     // the failure. If failures aren't monotonic in this word, this finds a
@@ -543,12 +549,15 @@ static void reduce(struct trial *tr, struct tape *interesting,
     while (lo < hi) {
       uint64_t mid = lo + (hi - lo) / 2;
 
-      if (probe(tr, interesting, base, i, mid))
-        hi = mid;
-      else
+      if (probe(tr, interesting, base, i, mid)) {
+        hi      = mid;
+        reduced = true;
+      } else
         lo = mid + 1;
     }
   }
+
+  return reduced;
 }
 
 static void shrink(struct trial *tr, struct result base) {
@@ -562,7 +571,9 @@ static void shrink(struct trial *tr, struct result base) {
   interesting->cap = t->len;
   tcopy(interesting, t);
 
-  reduce(tr, interesting, base);
+  while (reduce(tr, interesting, base))
+    ;
+
   tcopy(t, interesting);
 
   free(interesting);
