@@ -363,6 +363,8 @@ uint8_t  draw_u8(struct context *ctx) { return draw_word(ctx->t, UINT8_MAX); }
 bool     draw_bool(struct context *ctx) { return draw_word(ctx->t, 1); }
 
 int64_t draw_range(struct context *ctx, int64_t min, int64_t max) {
+  if (max < min) die("range must have min <= max");
+
   return (int64_t)((uint64_t)min +
                    draw_word(ctx->t, (uint64_t)max - (uint64_t)min));
 }
