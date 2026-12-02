@@ -495,13 +495,13 @@ static void exhibit(struct trial *tr) {
 // outcome matches. If accepted, copy the list in shared memory to our
 // interesting buffer, since replay mode clamps all values.
 static bool accept(struct trial *tr, struct tape *interesting,
-                   struct result outcome) {
+                   struct result base) {
   struct tape *t = tr->t;
 
   tcopy(t, interesting);
 
   bool accepted;
-  if ((accepted = resultcmp(outcome, execute(replay, tr)))) {
+  if ((accepted = resultcmp(base, execute(replay, tr)))) {
     tcopy(interesting, t);
     interesting->len = t->off;
   }
@@ -510,21 +510,21 @@ static bool accept(struct trial *tr, struct tape *interesting,
 }
 
 static void reduce(struct trial *tr, struct tape *interesting,
-                   struct result outcome) {
+                   struct result base) {
   for (size_t i = 0; i < interesting->len; i++) {
     if (interesting->w[i] == 0) continue;
 
     uint64_t hi = interesting->w[i];
 
     interesting->w[i] = 0;
-    if (accept(tr, interesting, outcome)) continue;
+    if (accept(tr, interesting, base)) continue;
 
     // binary search lowest passing word
     uint64_t lo = 1;
     while (lo < hi) {
       uint64_t mid      = lo + (hi - lo) / 2;
       interesting->w[i] = mid;
-      if (accept(tr, interesting, outcome))
+      if (accept(tr, interesting, base))
         hi = mid;
       else
         lo = mid + 1;
@@ -534,7 +534,7 @@ static void reduce(struct trial *tr, struct tape *interesting,
   }
 }
 
-static void shrink(struct trial *tr, struct result outcome) {
+static void shrink(struct trial *tr, struct result base) {
   struct tape *t = tr->t;
 
   size_t size = tsize(t->len);
@@ -545,7 +545,7 @@ static void shrink(struct trial *tr, struct result outcome) {
   interesting->cap = t->len;
   tcopy(interesting, t);
 
-  reduce(tr, interesting, outcome);
+  reduce(tr, interesting, base);
   tcopy(t, interesting);
 
   free(interesting);
@@ -592,7 +592,7 @@ static void shmfree(void *shm, size_t capacity) {
     die("failed to unmap shared memory region");
 }
 
-static bool isflaky(struct trial *tr, struct result outcome) {
+static bool isflaky(struct trial *tr, struct result base) {
   struct tape *t = tr->t;
 
   bool flaky = false;
@@ -600,9 +600,9 @@ static bool isflaky(struct trial *tr, struct result outcome) {
   for (int i = 0; i < tr->cfg.replays && !flaky; i++) {
     struct result a = execute(replay, tr);
 
-    // A deterministic replay should have the same outcome and the same amount
-    // of words consumed.
-    flaky = !resultcmp(outcome, a) || t->off != t->len;
+    // A deterministic replay should have the same base output and the same
+    // amount of words consumed.
+    flaky = !resultcmp(base, a) || t->off != t->len;
   }
 
   return flaky;
@@ -626,24 +626,24 @@ static enum verdict check(struct config c, const struct property *prop) {
 
   tinit(tr.t, cfg.capacity);
 
-  struct result outcome = execute(run, &tr);
+  struct result base = execute(run, &tr);
 
   bool flaky = false;
-  if (outcome.v == FAIL) {
-    flaky = isflaky(&tr, outcome);
+  if (base.v == FAIL) {
+    flaky = isflaky(&tr, base);
 
     // If we don't have replays, we don't shrink since we cannot verify if the
     // predicate is flaky.
-    if (!flaky && cfg.replays > 0) shrink(&tr, outcome);
+    if (!flaky && cfg.replays > 0) shrink(&tr, base);
   }
 
-  result_print(prop, cfg, &outcome, tr.s, flaky);
+  result_print(prop, cfg, &base, tr.s, flaky);
 
-  if (outcome.v == FAIL && !flaky) exhibit(&tr);
+  if (base.v == FAIL && !flaky) exhibit(&tr);
 
   shmfree(shm, cfg.capacity);
 
-  return outcome.v;
+  return base.v;
 }
 
 /*
