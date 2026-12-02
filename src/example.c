@@ -95,12 +95,30 @@ PROPERTY(irrelevant_word) {
 }
 
 PROPERTY(dependent_word) {
-  uint8_t a = draw_u32(ctx), b = draw_u8(ctx);
+  uint32_t a = draw_u32(ctx), b = draw_u8(ctx);
 
-  note(ctx, "a = %d", a);
+  note(ctx, "a = %u", a);
   note(ctx, "b = %d", b);
 
   return !(a > 10 && (b != 0 || a < 50));
+}
+
+PROPERTY(cut_list) {
+  uint8_t a   = 0;
+  int     n   = 0;
+  bool    out = true;
+
+  while (draw_u8(ctx) != 0) {
+    n++;
+    if ((a = draw_u8(ctx)) > 250) {
+      out = false;
+      break;
+    }
+  }
+
+  note(ctx, "n = %d, a = %d", n, a);
+
+  return out;
 }
 
 struct property props[] = {
@@ -117,6 +135,7 @@ struct property props[] = {
     PROP(two_relevant_words),
     PROP(irrelevant_word),
     PROP(dependent_word),
+    PROP(cut_list),
     {0},
 
 };

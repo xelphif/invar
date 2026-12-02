@@ -517,8 +517,8 @@ static bool accept(struct trial *tr, struct tape *interesting,
   return accepted;
 }
 
-static bool probe(struct trial *tr, struct tape *interesting,
-                  struct result base, size_t i, uint64_t w, size_t n) {
+static bool fill(struct trial *tr, struct tape *interesting, struct result base,
+                 size_t i, uint64_t w, size_t n) {
   struct tape *t = tr->t;
 
   tcopy(t, interesting);
@@ -530,13 +530,42 @@ static bool probe(struct trial *tr, struct tape *interesting,
   return accept(tr, interesting, base);
 }
 
+static bool cut(struct trial *tr, struct tape *interesting, struct result base,
+                size_t i, size_t n) {
+  struct tape *t = tr->t;
+
+  tcopy(t, interesting);
+
+  n = n > t->len - i ? t->len - i : n;
+
+  memmove(t->w + i, t->w + i + n, (t->len - i - n) * sizeof(uint64_t));
+  t->len -= n;
+
+  return accept(tr, interesting, base);
+}
+
+// Attempt to delete chunks of 8, 4, 2, and 1 word(s), keeping the
+// smallest failing tape in a local minima.
+static bool delete(struct trial *tr, struct tape *interesting,
+                   struct result base) {
+  bool deleted = false;
+
+  for (size_t block = 8; block > 0; block >>= 1) {
+    for (size_t i = 0; i < interesting->len; i++) {
+      deleted |= cut(tr, interesting, base, i, block);
+    }
+  }
+
+  return deleted;
+}
+
 static bool zero(struct trial *tr, struct tape *interesting,
                  struct result base) {
   bool zeroed = false;
 
   for (size_t block = 8; block > 0; block >>= 1) {
     for (size_t i = 0; i < interesting->len; i++) {
-      zeroed |= probe(tr, interesting, base, i, 0, block);
+      zeroed |= fill(tr, interesting, base, i, 0, block);
     }
   }
 
@@ -560,7 +589,7 @@ static bool reduce(struct trial *tr, struct tape *interesting,
     while (lo < hi) {
       uint64_t mid = lo + (hi - lo) / 2;
 
-      if (probe(tr, interesting, base, i, mid, 1)) {
+      if (fill(tr, interesting, base, i, mid, 1)) {
         hi      = mid;
         reduced = true;
       } else
@@ -586,6 +615,7 @@ static void shrink(struct trial *tr, struct result base) {
   do {
     shrunk = false;
 
+    shrunk |= delete(tr, interesting, base);
     shrunk |= zero(tr, interesting, base);
     shrunk |= reduce(tr, interesting, base);
   } while (shrunk);
