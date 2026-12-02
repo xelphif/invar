@@ -510,6 +510,8 @@ static bool accept(struct trial *tr, struct tape *interesting,
 static void reduce(struct trial *tr, struct tape *interesting,
                    struct result outcome) {
   for (size_t i = 0; i < interesting->len; i++) {
+    if (interesting->w[i] == 0) continue;
+
     uint64_t hi = interesting->w[i];
 
     interesting->w[i] = 0;
