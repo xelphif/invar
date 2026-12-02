@@ -143,11 +143,6 @@ struct property props[] = {
 struct specification spec = {
     .name  = "test_spec",
     .props = props,
-    .cfg =
-        {
-            .seed       = 0xdeadbeefdeadbeef,
-            .iterations = 100,
-        },
 };
 
 int main() { return verify(&spec); }
