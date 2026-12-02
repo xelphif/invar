@@ -562,15 +562,17 @@ static bool cut(struct trial *tr, struct tape *interesting, struct result base,
 // smallest failing tape in a local minima.
 static bool delete(struct trial *tr, struct tape *interesting,
                    struct result base) {
-  bool deleted = false;
+  size_t len = interesting->len;
 
+  // We only advance i on unsuccessful cuts so that we do not skip words that
+  // were slid into the ith index after a successful cut.
   for (size_t block = 8; block > 0; block >>= 1) {
-    for (size_t i = 0; i < interesting->len; i++) {
-      deleted |= cut(tr, interesting, base, i, block);
+    for (size_t i = 0; i < interesting->len;) {
+      if (!cut(tr, interesting, base, i, block)) i++;
     }
   }
 
-  return deleted;
+  return len > interesting->len;
 }
 
 // Attempt to zero chunks of 8, 4, 2, and 1 word(s).
@@ -630,9 +632,7 @@ static void shrink(struct trial *tr, struct result base) {
 
   bool shrunk;
   do {
-    shrunk = false;
-
-    shrunk |= delete(tr, interesting, base);
+    shrunk = delete(tr, interesting, base);
     shrunk |= zero(tr, interesting, base);
     shrunk |= reduce(tr, interesting, base);
   } while (shrunk);
