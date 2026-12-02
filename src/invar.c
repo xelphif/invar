@@ -75,13 +75,25 @@ enum color {
   YELLOW,
 };
 
-static const char *colors[] = {
-    [RESET] = "\033[0m",    [BOLD] = "\033[1m",      [RED] = "\033[1;31m",
-    [GREEN] = "\033[1;32m", [YELLOW] = "\033[1;33m",
-};
-
 static bool        color;
-static const char *colorstr(enum color c) { return color ? colors[c] : ""; }
+static const char *colorstr(enum color c) {
+  if (!color) return "";
+
+  switch (c) {
+  case RESET:
+    return "\033[0m";
+  case BOLD:
+    return "\033[1m";
+  case RED:
+    return "\033[1;31m";
+  case GREEN:
+    return "\033[1;32m";
+  case YELLOW:
+    return "\033[1;33m";
+  }
+
+  return "";
+}
 
 struct result {
   /* Exit statuses for trials to be stored in a result. FAIL and OK must stay at
