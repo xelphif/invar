@@ -517,6 +517,7 @@ static bool accept(struct trial *tr, struct tape *interesting,
   return accepted;
 }
 
+// Set `n` words to `w` starting from `i`, then test if it is accepted.
 static bool fill(struct trial *tr, struct tape *interesting, struct result base,
                  size_t i, uint64_t w, size_t n) {
   struct tape *t = tr->t;
@@ -530,6 +531,7 @@ static bool fill(struct trial *tr, struct tape *interesting, struct result base,
   return accept(tr, interesting, base);
 }
 
+// Remove `n` elements starting at `i`, then test if the candidate is accepted.
 static bool cut(struct trial *tr, struct tape *interesting, struct result base,
                 size_t i, size_t n) {
   struct tape *t = tr->t;
@@ -559,6 +561,7 @@ static bool delete(struct trial *tr, struct tape *interesting,
   return deleted;
 }
 
+// Attempt to zero chunks of 8, 4, 2, and 1 word(s).
 static bool zero(struct trial *tr, struct tape *interesting,
                  struct result base) {
   bool zeroed = false;
@@ -572,6 +575,8 @@ static bool zero(struct trial *tr, struct tape *interesting,
   return zeroed;
 }
 
+// Attempt to reduce words via a binary search which finds the smallest failing
+// word in a local minima.
 static bool reduce(struct trial *tr, struct tape *interesting,
                    struct result base) {
 
