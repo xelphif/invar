@@ -16,7 +16,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/random.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -212,11 +211,11 @@ void note(struct context *ctx, const char *fmt, ...) {
  * PRNG
  */
 
-/* Get a random number from /dev/urandom. Fallback to unix time if the getrandom
- * call fails. */
+/* Get a random number from /dev/urandom. Fallback to unix time if the
+ * getentropy call fails. */
 static inline uint64_t getseed(void) {
   uint64_t r = 0;
-  if (getrandom((void *)&r, sizeof(r), 0) < 0) r = time(NULL);
+  if (getentropy((void *)&r, sizeof(r)) != 0) r = time(NULL) ^ getpid();
 
   return r;
 }
