@@ -76,6 +76,24 @@ PROPERTY(must_be_flaky) {
   return b & 1;
 }
 
+PROPERTY(two_relevant_words) {
+  uint8_t a = draw_u8(ctx), b = draw_u8(ctx);
+
+  note(ctx, "a = %d", a);
+  note(ctx, "b = %d", b);
+
+  return a < 10 || b < 100;
+}
+
+PROPERTY(irrelevant_word) {
+  uint8_t a = draw_u8(ctx), b = draw_u8(ctx);
+
+  note(ctx, "a = %d", a);
+  note(ctx, "b = %d", b);
+
+  return a <= 10;
+}
+
 struct property props[] = {
     PROP(must_pass),
     PROP(must_fail_first),
@@ -87,6 +105,8 @@ struct property props[] = {
     PROP(must_defer),
     PROP(must_exit),
     PROP(must_be_flaky),
+    PROP(two_relevant_words),
+    PROP(irrelevant_word),
     {0},
 
 };
