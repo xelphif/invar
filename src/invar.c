@@ -490,12 +490,23 @@ static void exhibit(struct trial *tr) {
   execute(replay, tr);
 }
 
+static int shortlexcmp(struct tape *a, struct tape *b) {
+  if (a->len != b->len) return a->len > b->len ? 1 : -1;
+
+  for (size_t i = 0; i < a->len; i++)
+    if (a->w[i] != b->w[i]) return a->w[i] > b->w[i] ? 1 : -1;
+
+  return 0;
+}
+
 // Loads candidate into shared memory and replays. Accept a candidate if the
 // outcome matches. If accepted, copy the list in shared memory to our
 // interesting buffer, since replay mode clamps all values.
 static bool accept(struct trial *tr, struct tape *interesting,
                    struct result base) {
   struct tape *t = tr->t;
+
+  if (shortlexcmp(t, interesting) >= 0) return false;
 
   bool accepted;
   if ((accepted = resultcmp(base, execute(replay, tr)))) {
@@ -525,7 +536,9 @@ static void reduce(struct trial *tr, struct tape *interesting,
 
     if (probe(tr, interesting, base, i, 0)) continue;
 
-    // binary search lowest passing word
+    // binary search for the smallest value of this word that still reproduces
+    // the failure. If failures aren't monotonic in this word, this finds a
+    // local minimum: the value below it doesn't reproduce
     uint64_t lo = 1;
     while (lo < hi) {
       uint64_t mid = lo + (hi - lo) / 2;
