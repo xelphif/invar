@@ -1,6 +1,9 @@
 # invar
 
-[![CI](https://codeberg.org/xelphif/invar/actions/workflows/check.yaml/badge.svg)](https://codeberg.org/xelphif/invar/actions) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![CI](https://codeberg.org/xelphif/invar/actions/workflows/check.yaml/badge.svg)](https://codeberg.org/xelphif/invar/actions)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![C23](https://img.shields.io/badge/C-23-blue)](#building)
+[![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey)](#building)
 
 Simple property-based testing framework for small C projects, inspired by works like QuickCheck and Hypothesis. It uses a choice sequence implementation for internal shrinking with each trial and shrinking pass isolated in a forked child process.
 
