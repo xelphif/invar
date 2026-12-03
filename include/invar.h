@@ -81,8 +81,9 @@ struct invar_property {
 /* Define a generator function. The body receives `ctx` which is an opaque
  * pointer with all of the information the run requires. Optionally, extra
  * arguments can be defined in variable args. */
-#define INVAR_GENERATOR(type, name, ...) \
-  type name(struct invar_context *ctx __VA_OPT__(, ) __VA_ARGS__)
+#define INVAR_GENERATOR(type, name, ...)                              \
+  type name(struct invar_context *ctx [[maybe_unused]] __VA_OPT__(, ) \
+                __VA_ARGS__)
 
 /* Uniform draws over the range of each type. If a tape is exhausted, drawing
  * returns 0. */

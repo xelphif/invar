@@ -19,7 +19,7 @@ CC       ?= cc
 CSTD     := -std=gnu23
 WARN     := -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
 CFLAGS   ?= -O2 -g
-CPPFLAGS += -Iinclude -MMD -MP
+override CPPFLAGS += -Iinclude -MMD -MP
 LDFLAGS  ?=
 LDLIBS   ?=
 
