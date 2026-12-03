@@ -46,7 +46,7 @@ struct printer {
   int  count;
 };
 
-struct context {
+struct invar_context {
   struct tape   *t;
   struct scope   s;
   struct printer pr;
@@ -138,9 +138,10 @@ static struct result_str result_str[] = {
     [SKIP] = {"SKIP", YELLOW},
 };
 
-static inline void result_print_header(const struct property *prop,
-                                       struct config cfg, struct result *r,
-                                       struct stats *s, bool flaky) {
+static inline void result_print_header(const struct invar_property *prop,
+                                       struct invar_config          cfg,
+                                       struct result *r, struct stats *s,
+                                       bool flaky) {
 
   printf("  %s%-4s%s %s%s%s", colorstr(result_str[r->v].c),
          result_str[r->v].str, colorstr(RESET), colorstr(BOLD), prop->name,
@@ -176,8 +177,9 @@ static inline void result_print_exit(int code) {
          colorstr(YELLOW), colorstr(RESET), code);
 }
 
-static inline void result_print(const struct property *prop, struct config cfg,
-                                struct result *r, struct stats *s, bool flaky) {
+static inline void result_print(const struct invar_property *prop,
+                                struct invar_config cfg, struct result *r,
+                                struct stats *s, bool flaky) {
   result_print_header(prop, cfg, r, s, flaky);
 
   if (r->signaled)
@@ -205,7 +207,7 @@ static inline void result_print_summary(int ac[3]) {
  * Display 'note' calls, which are to display counterexamples after shrinking.
  */
 [[gnu::format(printf, 2, 3)]]
-void note(struct context *ctx, const char *fmt, ...) {
+void invar_note(struct invar_context *ctx, const char *fmt, ...) {
   struct printer *pr = &ctx->pr;
 
   if (!pr->print) return;
@@ -265,7 +267,8 @@ static inline uint64_t hash(const char *str) {
 /*
  * Configuration
  */
-static struct config overlay(struct config base, struct config top) {
+static struct invar_config overlay(struct invar_config base,
+                                   struct invar_config top) {
 #define X(type, name) \
   if (!top.name) top.name = base.name;
   INVAR_CONFIG_FIELDS(X)
@@ -350,7 +353,7 @@ static uint64_t tchoose(struct tape *t, uint64_t w, uint64_t n) {
  * Memory lifetime management.
  */
 
-void defer(struct context *ctx, void (*fn)(void *), void *ptr) {
+void invar_defer(struct invar_context *ctx, void (*fn)(void *), void *ptr) {
   struct scope *s = &ctx->s;
 
   struct deferral *d = malloc(sizeof(struct deferral));
@@ -383,20 +386,28 @@ static uint64_t draw(struct tape *t, uint64_t n) {
   return tchoose(t, w, n);
 }
 
-uint64_t draw_u64(struct context *ctx) { return draw(ctx->t, UINT64_MAX); }
-uint32_t draw_u32(struct context *ctx) { return draw(ctx->t, UINT32_MAX); }
-uint16_t draw_u16(struct context *ctx) { return draw(ctx->t, UINT16_MAX); }
-uint8_t  draw_u8(struct context *ctx) { return draw(ctx->t, UINT8_MAX); }
-bool     draw_bool(struct context *ctx) { return draw(ctx->t, 1); }
+uint64_t invar_draw_u64(struct invar_context *ctx) {
+  return draw(ctx->t, UINT64_MAX);
+}
+uint32_t invar_draw_u32(struct invar_context *ctx) {
+  return draw(ctx->t, UINT32_MAX);
+}
+uint16_t invar_draw_u16(struct invar_context *ctx) {
+  return draw(ctx->t, UINT16_MAX);
+}
+uint8_t invar_draw_u8(struct invar_context *ctx) {
+  return draw(ctx->t, UINT8_MAX);
+}
+bool invar_draw_bool(struct invar_context *ctx) { return draw(ctx->t, 1); }
 
 // Weighted coin flip, p should be a value between 0-100.
-bool draw_bernoulli(struct context *ctx, uint64_t p) {
+bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p) {
   if (p > 100) die("p should be a percentage value in the range [0, 100]");
   bool choice = tentropy(ctx->t) % 100 < p;
   return tchoose(ctx->t, choice, 1);
 }
 
-int64_t draw_range(struct context *ctx, int64_t min, int64_t max) {
+int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max) {
   if (max < min) die("range must have min <= max");
 
   return (int64_t)((uint64_t)min + draw(ctx->t, (uint64_t)max - (uint64_t)min));
@@ -410,8 +421,8 @@ struct trial {
   struct result *r;
   struct stats  *s;
 
-  const struct property *prop;
-  struct config          cfg;
+  const struct invar_property *prop;
+  struct invar_config          cfg;
 
   struct printer pr;
 };
@@ -461,9 +472,9 @@ static struct result execute(trial_fn fn, struct trial *tr) {
 }
 
 static bool attempt(struct trial *tr) {
-  const struct property *prop = tr->prop;
+  const struct invar_property *prop = tr->prop;
 
-  struct context ctx = {.t = tr->t, .pr = tr->pr};
+  struct invar_context ctx = {.t = tr->t, .pr = tr->pr};
 
   // Set timeout if configured for property.
   if (tr->cfg.timeout) alarm(tr->cfg.timeout);
@@ -665,9 +676,10 @@ static void shrink(struct trial *tr, struct result base) {
 }
 
 /* Resolve our effective config for our properties */
-static struct config cfgresolve(struct config c, const struct property *p) {
+static struct invar_config cfgresolve(struct invar_config          c,
+                                      const struct invar_property *p) {
 
-  struct config cfg = overlay(c, p->cfg);
+  struct invar_config cfg = overlay(c, p->cfg);
 
   // If the property didn't have a seed, make sure we xor in a hash of the
   // property name in order to make sure each property has a different base
@@ -724,9 +736,10 @@ static bool isflaky(struct trial *tr, struct result base) {
 /*
  * Check a property and return a verdict.
  */
-static enum verdict check(struct config c, const struct property *prop) {
-  struct config  cfg = cfgresolve(c, prop);
-  struct shared *shm = shminit(cfg.capacity);
+static enum verdict check(struct invar_config          c,
+                          const struct invar_property *prop) {
+  struct invar_config cfg = cfgresolve(c, prop);
+  struct shared      *shm = shminit(cfg.capacity);
 
   struct trial tr = {
       .prop = prop,
@@ -762,25 +775,26 @@ static enum verdict check(struct config c, const struct property *prop) {
 /*
  * Verify a specification.
  */
-static int verify(const struct specification *spec, struct config env) {
+static int verify(const struct invar_specification *spec,
+                  struct invar_config               env) {
 
   int ac[3] = {0};
 
   // Calculate effective config based on the following precedence:
   // prop -> defaults
-  const struct config defaults = {
+  const struct invar_config defaults = {
       .seed       = getseed(),
       .iterations = PROP_DEFAULT_ITER,
       .replays    = PROP_DEFAULT_REPLAYS,
       .capacity   = TAPE_DEFAULT_CAP,
   };
 
-  struct config c = overlay(defaults, env);
+  struct invar_config c = overlay(defaults, env);
 
   printf("Verifying '%s' specification with seed 0x%016" PRIx64 "\n",
          spec->name, c.seed);
 
-  for (const struct property *prop = spec->props; prop->predicate != NULL;
+  for (const struct invar_property *prop = spec->props; prop->predicate != NULL;
        prop++)
     ac[check(c, prop)]++;
 
@@ -830,7 +844,8 @@ static bool parse_u64(const char *str, uint64_t *out, uintmax_t max, int base) {
   return true;
 }
 
-int invar_entry(const struct specification *spec, int argc, char *argv[]) {
+int invar_entry(const struct invar_specification *spec, int argc,
+                char *argv[]) {
 
   const char *colorenv = getenv("NO_COLOR");
   if (colorenv && colorenv[0] != '\0')
@@ -838,7 +853,7 @@ int invar_entry(const struct specification *spec, int argc, char *argv[]) {
   else
     color = isatty(STDOUT_FILENO);
 
-  struct config env = {0};
+  struct invar_config env = {0};
 
   int opt;
   int nofork = 0;
