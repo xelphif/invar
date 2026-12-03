@@ -653,7 +653,7 @@ static bool delete(struct trial *tr, struct tape *interesting,
 
   // We only advance i on unsuccessful cuts so that we do not skip words that
   // were slid into the ith index after a successful cut.
-  for (size_t block = 8; block > 0; block >>= 1) {
+  for (size_t block = 8; block > 0; block--) {
     for (size_t i = 0; i < interesting->len;) {
       if (!cut(tr, interesting, base, i, block)) i++;
     }
@@ -667,7 +667,7 @@ static bool zero(struct trial *tr, struct tape *interesting,
                  struct result base) {
   bool zeroed = false;
 
-  for (size_t block = 8; block > 0; block >>= 1) {
+  for (size_t block = 8; block > 0; block--) {
     for (size_t i = 0; i < interesting->len; i++) {
       zeroed |= fill(tr, interesting, base, i, 0, block);
     }
