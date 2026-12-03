@@ -31,30 +31,10 @@
 #define PROP_DEFAULT_ITER    100
 #define PROP_DEFAULT_REPLAYS 10
 
-struct deferral {
-  void (*fn)(void *);
-  void            *ptr;
-  struct deferral *next;
-};
-
-struct scope {
-  struct deferral *head;
-};
-
-struct printer {
-  bool print;
-  int  count;
-};
-
-struct invar_context {
-  struct tape   *t;
-  struct scope   s;
-  struct printer pr;
-};
-
 /*
- * Error reporting.
+ * utilities
  */
+
 [[gnu::format(printf, 1, 2)]] [[noreturn]]
 static void die(const char *fmt, ...) {
   va_list args;
@@ -68,8 +48,236 @@ static void die(const char *fmt, ...) {
   abort();
 }
 
+/* FNV-1a hashing algorithm. Further reading:
+ * https://en.wikipedia.org/wiki/Fowler-Noll-Vo_hash_function */
+static uint64_t hash(const char *str) {
+  uint64_t hash  = 0xcbf29ce484222325; // FNV offset basis
+  uint64_t prime = 0x100000001b3;      // FNV prime
+
+  for (const unsigned char *c = (const unsigned char *)str; *c != '\0'; c++) {
+    hash ^= *c;
+    hash *= prime;
+  }
+
+  return hash;
+}
+
 /*
- * Output
+ * prng
+ */
+
+/* Get a random number from /dev/urandom. Fallback to unix time if the
+ * getentropy call fails. */
+static uint64_t getseed(void) {
+  uint64_t r = 0;
+  if (getentropy((void *)&r, sizeof(r)) != 0) r = time(NULL) ^ getpid();
+
+  return r;
+}
+
+/* Addressable, stateless PRNG
+ * https://rosettacode.org/wiki/Pseudo-random_numbers/Splitmix64# */
+static uint64_t mix(uint64_t seed, uint64_t index) {
+  uint64_t z = seed + (index + 1) * 0x9e3779b97f4a7c15ULL;
+
+  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+
+  return z ^ (z >> 31);
+}
+
+/*
+ * choice sequence
+ */
+struct tape {
+  size_t   off;     /* read cursor, next word to read/write */
+  size_t   len;     /* words recorded, off <= len <= cap */
+  size_t   cap;     /* capacity in words */
+  bool     overrun; /* tape exceeded flag */
+  bool     replay;  /* replay flag */
+  uint64_t seed;    /* seed for the current generation run */
+  uint64_t w[];
+};
+
+static void tinit(struct tape *t, size_t capacity) { t->cap = capacity; }
+
+/* Rewind tape for replays without affecting the length. */
+static void trewind(struct tape *t) {
+  t->off     = 0;
+  t->overrun = false;
+  t->replay  = true;
+}
+
+/* Seed tape and clear for new trial. */
+static void tseed(struct tape *t, uint64_t seed) {
+  t->off     = 0;
+  t->len     = 0;
+  t->overrun = false;
+  t->replay  = false;
+  t->seed    = seed;
+}
+
+static size_t tsize(size_t cap) {
+  return offsetof(struct tape, w) + cap * sizeof(uint64_t);
+}
+
+static void tcopy(struct tape *dest, const struct tape *src) {
+  if (dest->cap < src->len) die("attempting to copy a tape larger than dest");
+
+  dest->len = src->len;
+  memcpy(dest->w, src->w, sizeof(uint64_t) * src->len);
+}
+
+/* Derive entropy using the word's index in the tape and the seed. */
+static uint64_t tentropy(struct tape *t) { return mix(t->seed, t->off); }
+
+/* Draw a 64 bit word in [0, n] from the choice sequence tape.
+ * During generation, we write the value to the tape. During replay, we read the
+ * already derived indexes until we reach the length of the tape. We also clamp
+ * values based on their respective type where the bound is provided by `n`, in
+ * the event of a word with a larger value than what the type can represent is
+ * moved into place. Once we are past the end of the replay, or at the end of
+ * the tape during generation, set the overrun flag and return 0. `w` is
+ * provided by the caller as a choice rather than a raw value like the one
+ * provided by entropy. */
+static uint64_t tchoose(struct tape *t, uint64_t w, uint64_t n) {
+  if (t->off < t->len) {
+    if (t->w[t->off] > n) t->w[t->off] = n;
+    return t->w[t->off++];
+  }
+
+  // Return zero if we reach the end of the tape during generation or replay.
+  if (t->replay || t->len == t->cap) {
+    t->overrun = true;
+    return 0;
+  }
+
+  // During generation, len == off, so we increment
+  // both together.
+  return t->w[t->len++, t->off++] = w;
+}
+
+/*
+ * memory lifetime management
+ */
+
+struct deferral {
+  void (*fn)(void *);
+  void            *ptr;
+  struct deferral *next;
+};
+
+struct scope {
+  struct deferral *head;
+};
+
+static void defer(struct scope *s, void (*fn)(void *), void *ptr) {
+  struct deferral *d = malloc(sizeof(struct deferral));
+
+  if (!d) die("failed to allocate deferral node");
+
+  d->fn  = fn ? fn : free;
+  d->ptr = ptr;
+
+  d->next = s->head;
+  s->head = d;
+}
+
+static void unwind(struct scope s) {
+  while (s.head) {
+    struct deferral *d = s.head;
+    s.head             = d->next;
+
+    d->fn(d->ptr);
+    free(d);
+  }
+}
+
+struct printer {
+  bool print;
+  int  count;
+};
+
+struct invar_context {
+  struct tape   *t;
+  struct scope   s;
+  struct printer pr;
+};
+
+/* Public context wrapper for scope's defer function */
+void invar_defer(struct invar_context *ctx, void (*fn)(void *), void *ptr) {
+  defer(&ctx->s, fn, ptr);
+}
+
+/*
+ * entropy sourcing
+ */
+static uint64_t bound(uint64_t raw, uint64_t n) {
+  return n == UINT64_MAX ? raw : raw % (n + 1);
+}
+
+static uint64_t draw(struct tape *t, uint64_t n) {
+  uint64_t w = bound(tentropy(t), n);
+  return tchoose(t, w, n);
+}
+
+uint64_t invar_draw_u64(struct invar_context *ctx) {
+  return draw(ctx->t, UINT64_MAX);
+}
+uint32_t invar_draw_u32(struct invar_context *ctx) {
+  return draw(ctx->t, UINT32_MAX);
+}
+uint16_t invar_draw_u16(struct invar_context *ctx) {
+  return draw(ctx->t, UINT16_MAX);
+}
+uint8_t invar_draw_u8(struct invar_context *ctx) {
+  return draw(ctx->t, UINT8_MAX);
+}
+bool invar_draw_bool(struct invar_context *ctx) { return draw(ctx->t, 1); }
+
+/* Weighted coin flip, p should be a value between 0-100. */
+bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p) {
+  if (p > 100) die("p should be a percentage value in the range [0, 100]");
+  bool choice = tentropy(ctx->t) % 100 < p;
+  return tchoose(ctx->t, choice, 1);
+}
+
+int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max) {
+  if (max < min) die("range must have min <= max");
+
+  return (int64_t)((uint64_t)min + draw(ctx->t, (uint64_t)max - (uint64_t)min));
+}
+
+/*
+ * configuration
+ */
+
+static struct invar_config overlay(struct invar_config base,
+                                   struct invar_config top) {
+#define X(type, name) \
+  if (!top.name) top.name = base.name;
+  INVAR_CONFIG_FIELDS(X)
+#undef X
+  return top;
+}
+
+/* Resolve our effective config for our properties */
+static struct invar_config cfgresolve(struct invar_config          c,
+                                      const struct invar_property *p) {
+
+  struct invar_config cfg = overlay(c, p->cfg);
+
+  // If the property didn't have a seed, make sure we xor in a hash of the
+  // property name in order to make sure each property has a different base
+  // seed (and using the property name means we don't have to rely on ordering
+  // in the specification file)
+  if (!p->cfg.seed) cfg.seed ^= hash(p->name);
+
+  return cfg;
+}
+
+/*
+ * results and output
  */
 
 enum color {
@@ -101,8 +309,8 @@ static const char *colorstr(enum color c) {
 }
 
 struct result {
-  /* Exit statuses for trials to be stored in a result. FAIL and OK must stay at
-   * their indexes of 0 and 1 respectively in order to preserve boolean
+  /* Exit statuses for trials to be stored in a result. FAIL and OK must stay
+   * at their indexes of 0 and 1 respectively in order to preserve boolean
    * indexing.
    */
   enum verdict { FAIL, OK, SKIP } v;
@@ -122,11 +330,6 @@ struct stats {
   int skipped;
 };
 
-struct shared {
-  struct result r;
-  struct stats  s;
-};
-
 struct result_str {
   const char *str;
   enum color  c;
@@ -138,11 +341,8 @@ static struct result_str result_str[] = {
     [SKIP] = {"SKIP", YELLOW},
 };
 
-static inline void result_print_header(const struct invar_property *prop,
-                                       struct invar_config          cfg,
-                                       struct result *r, struct stats *s,
-                                       bool flaky) {
-
+static void rprint(const struct invar_property *prop, struct invar_config cfg,
+                   struct result *r, struct stats *s, bool flaky) {
   printf("  %s%-4s%s %s%s%s", colorstr(result_str[r->v].c),
          result_str[r->v].str, colorstr(RESET), colorstr(BOLD), prop->name,
          colorstr(RESET));
@@ -165,30 +365,16 @@ static inline void result_print_header(const struct invar_property *prop,
   printf(", iteration %d", s->iter);
 
   printf("\n");
-}
-
-static inline void result_print_signal(int signal) {
-  printf("     %s!%s signal:  %s\n", colorstr(RED), colorstr(RESET),
-         strsignal(signal));
-}
-
-static inline void result_print_exit(int code) {
-  printf("     %s!%s exited:  predicate exited early with code %d\n",
-         colorstr(YELLOW), colorstr(RESET), code);
-}
-
-static inline void result_print(const struct invar_property *prop,
-                                struct invar_config cfg, struct result *r,
-                                struct stats *s, bool flaky) {
-  result_print_header(prop, cfg, r, s, flaky);
 
   if (r->signaled)
-    result_print_signal(r->code);
+    printf("     %s!%s signal:  %s\n", colorstr(RED), colorstr(RESET),
+           strsignal(r->code));
   else if (!r->finished)
-    result_print_exit(r->code);
+    printf("     %s!%s exited:  predicate exited early with code %d\n",
+           colorstr(YELLOW), colorstr(RESET), r->code);
 }
 
-static inline void result_print_summary(int ac[3]) {
+static void sumprint(int ac[3]) {
   int passed  = ac[OK];
   int failed  = ac[FAIL];
   int skipped = ac[SKIP];
@@ -203,9 +389,7 @@ static inline void result_print_summary(int ac[3]) {
          passed + failed + skipped);
 }
 
-/*
- * Display 'note' calls, which are to display counterexamples after shrinking.
- */
+/* Display 'note' calls, which display counterexamples after shrinking. */
 [[gnu::format(printf, 2, 3)]]
 void invar_note(struct invar_context *ctx, const char *fmt, ...) {
   struct printer *pr = &ctx->pr;
@@ -227,195 +411,46 @@ void invar_note(struct invar_context *ctx, const char *fmt, ...) {
 }
 
 /*
- * PRNG
+ * shared memory
  */
 
-/* Get a random number from /dev/urandom. Fallback to unix time if the
- * getentropy call fails. */
-static inline uint64_t getseed(void) {
-  uint64_t r = 0;
-  if (getentropy((void *)&r, sizeof(r)) != 0) r = time(NULL) ^ getpid();
-
-  return r;
-}
-
-/* Addressable, stateless PRNG
- * https://rosettacode.org/wiki/Pseudo-random_numbers/Splitmix64# */
-static inline uint64_t mix(uint64_t seed, uint64_t index) {
-  uint64_t z = seed + (index + 1) * 0x9e3779b97f4a7c15ULL;
-
-  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-  z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-
-  return z ^ (z >> 31);
-}
-
-/* FNV-1a hashing algorithm. Further reading:
- * https://en.wikipedia.org/wiki/Fowler-Noll-Vo_hash_function */
-static inline uint64_t hash(const char *str) {
-  uint64_t hash  = 0xcbf29ce484222325; // FNV offset basis
-  uint64_t prime = 0x100000001b3;      // FNV prime
-
-  for (const unsigned char *c = (const unsigned char *)str; *c != '\0'; c++) {
-    hash ^= *c;
-    hash *= prime;
-  }
-
-  return hash;
-}
-
-/*
- * Configuration
- */
-static struct invar_config overlay(struct invar_config base,
-                                   struct invar_config top) {
-#define X(type, name) \
-  if (!top.name) top.name = base.name;
-  INVAR_CONFIG_FIELDS(X)
-#undef X
-  return top;
-}
-
-/*
- * Choice sequence
- */
-struct tape {
-  size_t   off;     /* read cursor, next word to read/write */
-  size_t   len;     /* words recorded, off <= len <= cap */
-  size_t   cap;     /* capacity in words */
-  bool     overrun; /* tape exceeded flag */
-  bool     replay;  /* replay flag */
-  uint64_t seed;    /* seed for the current generation run */
-  uint64_t w[];
+struct shared {
+  struct result r;
+  struct stats  s;
 };
 
-static void tinit(struct tape *t, size_t capacity) { t->cap = capacity; }
+/* Byte offset of the tape in the shared region: the result's size rounded up
+ * to the tape's alignment. */
+constexpr size_t TAPE_OFFSET =
+    (sizeof(struct shared) + alignof(struct tape) - 1) / alignof(struct tape) *
+    alignof(struct tape);
 
-// Rewind tape for replays without affecting the length.
-static inline void trewind(struct tape *t) {
-  t->off     = 0;
-  t->overrun = false;
-  t->replay  = true;
+static void *shmtape(void *shm) { return ((char *)shm + TAPE_OFFSET); }
+
+static size_t shmsize(size_t capacity) { return TAPE_OFFSET + tsize(capacity); }
+
+/* Initialize shared memory region and align pointers properly */
+static void *shminit(size_t capacity) {
+
+  // Map shared memory.
+  char *shm = mmap(NULL, shmsize(capacity), PROT_READ | PROT_WRITE,
+                   MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+
+  if (shm == MAP_FAILED) die("failed to map shared memory region");
+
+  return shm;
 }
 
-// Seed tape and clear for new trial.
-static inline void tseed(struct tape *t, uint64_t seed) {
-  t->off     = 0;
-  t->len     = 0;
-  t->overrun = false;
-  t->replay  = false;
-  t->seed    = seed;
-}
-
-static size_t tsize(size_t cap) {
-  return offsetof(struct tape, w) + cap * sizeof(uint64_t);
-}
-
-static void tcopy(struct tape *dest, const struct tape *src) {
-  if (dest->cap < src->len) die("attempting to copy a tape larger than dest");
-
-  dest->len = src->len;
-  memcpy(dest->w, src->w, sizeof(uint64_t) * src->len);
-}
-
-/* Derive entropy using the word's index in the tape and the seed. */
-static uint64_t tentropy(struct tape *t) { return mix(t->seed, t->off); }
-
-/*
- * Draw a 64 bit word in [0, n] from the choice sequence tape.
- * During generation, we write the value to the tape. During replay, we read the
- * already derived indexes until we reach the length of the tape. We also clamp
- * values based on their respective type where the bound is provided by `n`, in
- * the event of a word with a larger value than what the type can represent is
- * moved into place. Once we are past the end of the replay, or at the end of
- * the tape during generation, set the overrun flag and return 0. `w` is
- * provided by the caller as a choice rather than a raw value like the one
- * provided by entropy.
- */
-static uint64_t tchoose(struct tape *t, uint64_t w, uint64_t n) {
-  if (t->off < t->len) {
-    if (t->w[t->off] > n) t->w[t->off] = n;
-    return t->w[t->off++];
-  }
-
-  // Return zero if we reach the end of the tape during generation or replay.
-  if (t->replay || t->len == t->cap) {
-    t->overrun = true;
-    return 0;
-  }
-
-  // During generation, len == off, so we increment
-  // both together.
-  return t->w[t->len++, t->off++] = w;
+static void shmfree(void *shm, size_t capacity) {
+  if (munmap(shm, shmsize(capacity)))
+    die("failed to unmap shared memory region");
 }
 
 /*
- * Memory lifetime management.
+ * execution
  */
 
-void invar_defer(struct invar_context *ctx, void (*fn)(void *), void *ptr) {
-  struct scope *s = &ctx->s;
-
-  struct deferral *d = malloc(sizeof(struct deferral));
-
-  if (!d) die("failed to allocate deferral node");
-
-  d->fn  = fn ? fn : free;
-  d->ptr = ptr;
-
-  d->next = s->head;
-  s->head = d;
-}
-
-static inline void unwind(struct scope s) {
-  while (s.head) {
-    struct deferral *d = s.head;
-    s.head             = d->next;
-
-    d->fn(d->ptr);
-    free(d);
-  }
-}
-
-static uint64_t bound(uint64_t raw, uint64_t n) {
-  return n == UINT64_MAX ? raw : raw % (n + 1);
-}
-
-static uint64_t draw(struct tape *t, uint64_t n) {
-  uint64_t w = bound(tentropy(t), n);
-  return tchoose(t, w, n);
-}
-
-uint64_t invar_draw_u64(struct invar_context *ctx) {
-  return draw(ctx->t, UINT64_MAX);
-}
-uint32_t invar_draw_u32(struct invar_context *ctx) {
-  return draw(ctx->t, UINT32_MAX);
-}
-uint16_t invar_draw_u16(struct invar_context *ctx) {
-  return draw(ctx->t, UINT16_MAX);
-}
-uint8_t invar_draw_u8(struct invar_context *ctx) {
-  return draw(ctx->t, UINT8_MAX);
-}
-bool invar_draw_bool(struct invar_context *ctx) { return draw(ctx->t, 1); }
-
-// Weighted coin flip, p should be a value between 0-100.
-bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p) {
-  if (p > 100) die("p should be a percentage value in the range [0, 100]");
-  bool choice = tentropy(ctx->t) % 100 < p;
-  return tchoose(ctx->t, choice, 1);
-}
-
-int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max) {
-  if (max < min) die("range must have min <= max");
-
-  return (int64_t)((uint64_t)min + draw(ctx->t, (uint64_t)max - (uint64_t)min));
-}
-
-/*
- * Trial data
- */
+/* Trial data */
 struct trial {
   struct tape   *t;
   struct result *r;
@@ -429,9 +464,7 @@ struct trial {
 
 typedef enum verdict (*trial_fn)(struct trial *);
 
-/*
- * Isolate function in order to prevent predicates from crashing the runners.
- */
+/* Isolate function in order to prevent predicates from crashing the runners. */
 static void isolate(trial_fn fn, struct trial *tr) {
 
   struct result *r = tr->r;
@@ -528,12 +561,32 @@ static enum verdict replay(struct trial *tr) {
   return t->overrun ? SKIP : ok;
 }
 
-// Replay tape and print `note` statements
+/* Replay tape and print `note` statements */
 static void exhibit(struct trial *tr) {
   tr->pr.print = true;
   tr->pr.count = 0;
   execute(replay, tr);
 }
+
+static bool isflaky(struct trial *tr, struct result base) {
+  struct tape *t = tr->t;
+
+  bool flaky = false;
+
+  for (int i = 0; i < tr->cfg.replays && !flaky; i++) {
+    struct result a = execute(replay, tr);
+
+    // A deterministic replay should have the same base output and the same
+    // amount of words consumed.
+    flaky = !resultcmp(base, a) || t->off != t->len;
+  }
+
+  return flaky;
+}
+
+/*
+ * shrinking
+ */
 
 static int shortlexcmp(struct tape *a, struct tape *b) {
   if (a->len != b->len) return a->len > b->len ? 1 : -1;
@@ -544,9 +597,9 @@ static int shortlexcmp(struct tape *a, struct tape *b) {
   return 0;
 }
 
-// Loads candidate into shared memory and replays. Accept a candidate if the
-// outcome matches. If accepted, copy the list in shared memory to our
-// interesting buffer, since replay mode clamps all values.
+/* Loads candidate into shared memory and replays. Accept a candidate if the
+ * outcome matches. If accepted, copy the list in shared memory to our
+ * interesting buffer, since replay mode clamps all values. */
 static bool accept(struct trial *tr, struct tape *interesting,
                    struct result base) {
   struct tape *t = tr->t;
@@ -562,7 +615,7 @@ static bool accept(struct trial *tr, struct tape *interesting,
   return accepted;
 }
 
-// Set `n` words to `w` starting from `i`, then test if it is accepted.
+/* Set `n` words to `w` starting from `i`, then test if it is accepted. */
 static bool fill(struct trial *tr, struct tape *interesting, struct result base,
                  size_t i, uint64_t w, size_t n) {
   struct tape *t = tr->t;
@@ -576,7 +629,8 @@ static bool fill(struct trial *tr, struct tape *interesting, struct result base,
   return accept(tr, interesting, base);
 }
 
-// Remove `n` elements starting at `i`, then test if the candidate is accepted.
+/* Remove `n` elements starting at `i`, then test if the candidate
+ * is accepted. */
 static bool cut(struct trial *tr, struct tape *interesting, struct result base,
                 size_t i, size_t n) {
   struct tape *t = tr->t;
@@ -591,8 +645,8 @@ static bool cut(struct trial *tr, struct tape *interesting, struct result base,
   return accept(tr, interesting, base);
 }
 
-// Attempt to delete chunks of 8, 4, 2, and 1 word(s), keeping the
-// smallest failing tape in a local minima.
+/* Attempt to delete chunks of 8, 4, 2, and 1 word(s), keeping the
+ * smallest failing tape in a local minima. */
 static bool delete(struct trial *tr, struct tape *interesting,
                    struct result base) {
   size_t len = interesting->len;
@@ -608,7 +662,7 @@ static bool delete(struct trial *tr, struct tape *interesting,
   return len > interesting->len;
 }
 
-// Attempt to zero chunks of 8, 4, 2, and 1 word(s).
+/* Attempt to zero chunks of 8, 4, 2, and 1 word(s). */
 static bool zero(struct trial *tr, struct tape *interesting,
                  struct result base) {
   bool zeroed = false;
@@ -622,8 +676,8 @@ static bool zero(struct trial *tr, struct tape *interesting,
   return zeroed;
 }
 
-// Attempt to reduce words via a binary search which finds the smallest failing
-// word in a local minima.
+/* Attempt to reduce words via a binary search which finds the smallest
+ * failing word in a local minima. */
 static bool reduce(struct trial *tr, struct tape *interesting,
                    struct result base) {
 
@@ -675,67 +729,11 @@ static void shrink(struct trial *tr, struct result base) {
   free(interesting);
 }
 
-/* Resolve our effective config for our properties */
-static struct invar_config cfgresolve(struct invar_config          c,
-                                      const struct invar_property *p) {
-
-  struct invar_config cfg = overlay(c, p->cfg);
-
-  // If the property didn't have a seed, make sure we xor in a hash of the
-  // property name in order to make sure each property has a different base
-  // seed (and using the property name means we don't have to rely on ordering
-  // in the specification file)
-  if (!p->cfg.seed) cfg.seed ^= hash(p->name);
-
-  return cfg;
-}
-
-/* Byte offset of the tape in the shared region: the result's size rounded up
- * to the tape's alignment. */
-constexpr size_t TAPE_OFFSET =
-    (sizeof(struct shared) + alignof(struct tape) - 1) / alignof(struct tape) *
-    alignof(struct tape);
-
-static void *shmtape(void *shm) { return ((char *)shm + TAPE_OFFSET); }
-
-static size_t shmsize(size_t capacity) { return TAPE_OFFSET + tsize(capacity); }
-
-/* Initialize shared memory region and align pointers properly */
-static void *shminit(size_t capacity) {
-
-  // Map shared memory.
-  char *shm = mmap(NULL, shmsize(capacity), PROT_READ | PROT_WRITE,
-                   MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-
-  if (shm == MAP_FAILED) die("failed to map shared memory region");
-
-  return shm;
-}
-
-static void shmfree(void *shm, size_t capacity) {
-  if (munmap(shm, shmsize(capacity)))
-    die("failed to unmap shared memory region");
-}
-
-static bool isflaky(struct trial *tr, struct result base) {
-  struct tape *t = tr->t;
-
-  bool flaky = false;
-
-  for (int i = 0; i < tr->cfg.replays && !flaky; i++) {
-    struct result a = execute(replay, tr);
-
-    // A deterministic replay should have the same base output and the same
-    // amount of words consumed.
-    flaky = !resultcmp(base, a) || t->off != t->len;
-  }
-
-  return flaky;
-}
-
 /*
- * Check a property and return a verdict.
+ * verification
  */
+
+/* Check a property and return a verdict. */
 static enum verdict check(struct invar_config          c,
                           const struct invar_property *prop) {
   struct invar_config cfg = cfgresolve(c, prop);
@@ -763,7 +761,7 @@ static enum verdict check(struct invar_config          c,
     if (!flaky && cfg.replays > 0) shrink(&tr, base);
   }
 
-  result_print(prop, cfg, &base, tr.s, flaky);
+  rprint(prop, cfg, &base, tr.s, flaky);
 
   if (base.v == FAIL && !flaky) exhibit(&tr);
 
@@ -772,9 +770,7 @@ static enum verdict check(struct invar_config          c,
   return base.v;
 }
 
-/*
- * Verify a specification.
- */
+/* Verify a specification. */
 static int verify(const struct invar_specification *spec,
                   struct invar_config               env) {
 
@@ -798,11 +794,14 @@ static int verify(const struct invar_specification *spec,
        prop++)
     ac[check(c, prop)]++;
 
-  result_print_summary(ac);
+  sumprint(ac);
 
   return ac[FAIL] || ac[SKIP];
 }
 
+/*
+ * cli
+ */
 [[gnu::format(printf, 4, 5)]] [[noreturn]]
 static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
                   ...) {
@@ -831,7 +830,7 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
   exit(code);
 }
 
-static bool parse_u64(const char *str, uint64_t *out, uintmax_t max, int base) {
+static bool uparse(const char *str, uint64_t *out, uintmax_t max, int base) {
   if (str == NULL || str[0] == '\0' || strchr(str, '-') != NULL) return false;
 
   char *endptr = NULL;
@@ -875,12 +874,12 @@ int invar_entry(const struct invar_specification *spec, int argc,
     case 'h':
       usage(stdout, argv[0], 0, NULL);
     case 's':
-      if (!parse_u64(optarg, &env.seed, UINT64_MAX, 0))
+      if (!uparse(optarg, &env.seed, UINT64_MAX, 0))
         usage(stderr, argv[0], 2, "invalid seed: %s", optarg);
       break;
     case 'i':
       uint64_t n = 0;
-      if (!parse_u64(optarg, &n, INT_MAX, 10))
+      if (!uparse(optarg, &n, INT_MAX, 10))
         usage(stderr, argv[0], 2, "invalid iteration count: %s", optarg);
       else
         env.iterations = n;

@@ -5,6 +5,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/*
+ * configuration
+ *   seed:       use a specific seed value
+ *   iterations: the amount of trials to attempt for a given property
+ *   replays:    amount of replays to test determinism, setting this to -1
+ *               disables determinism test and shrinking.
+ *   capacity:   maximum words a tape can record
+ *   inprocess:  whether or not to run without forking a child process
+ *   timeout:    in seconds, the amount of time to timeout a child if it hangs
+ *               during a run. Note that using this in combination with
+ *               inprocess (no-fork) will interrupt the entire harness.
+ */
 #define INVAR_CONFIG_FIELDS(X) \
   X(uint64_t, seed)            \
   X(int, iterations)           \
@@ -19,18 +31,24 @@ struct invar_config {
 #undef INVAR_X
 };
 
+/*
+ * property components
+ */
+
 struct invar_context;
 
+/* Prints only during the final counterexample replay. */
 [[gnu::format(printf, 2, 3)]]
 void invar_note(struct invar_context *ctx, const char *fmt, ...);
 
-/* Push callback to LIFO stack to free a generated structure after a run.
+/* Push callback to LIFO stack to free a generated structure after every trial.
  * NULL for the fn argument defaults to free(ptr) */
 void invar_defer(struct invar_context *ctx, void (*fn)(void *), void *ptr);
 
 /*
  * property: a predicate that must hold true for all generated inputs.
  */
+
 typedef bool (*invar_predicate_fn)(struct invar_context *ctx);
 
 struct invar_property {
@@ -52,14 +70,33 @@ struct invar_property {
     .name = #fn, .predicate = fn, .cfg = { __VA_ARGS__ } \
   }
 
+/*
+ * generators: data generation and entropy sourcing
+ *   We want to design generators to return the simplest structures when given a
+ *   0. In other words, if we are making a tree we terminate the branch, or if
+ *   we are generating a list, we stop adding elements and place our sentinel
+ *   value.
+ */
+
 /* Define a generator function. The body receives `ctx` which is an opaque
  * pointer with all of the information the run requires. Optionally, extra
  * arguments can be defined in variable args. */
 #define INVAR_GENERATOR(type, name, ...) \
   type name(struct invar_context *ctx __VA_OPT__(, ) __VA_ARGS__)
 
-#define INVAR_VERIFY(spec) \
-  int main(int argc, char *argv[]) { return invar_entry(spec, argc, argv); }
+/* Uniform draws over the range of each type. If a tape is exhausted, drawing
+ * returns 0. */
+uint8_t  invar_draw_u8(struct invar_context *ctx);
+uint16_t invar_draw_u16(struct invar_context *ctx);
+uint32_t invar_draw_u32(struct invar_context *ctx);
+uint64_t invar_draw_u64(struct invar_context *ctx);
+bool     invar_draw_bool(struct invar_context *ctx);
+
+/* Weighted coin flip, p should be a value between 0-100, aborts otherwise. */
+bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p);
+
+/* Draw in [min, max]. Aborts if min > max. */
+int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max);
 
 /*
  * specification: full definition of the properties of an object.
@@ -69,19 +106,12 @@ struct invar_specification {
   const struct invar_property *props;
 };
 
-/* Uniform draws over the range of each type. */
-uint8_t  invar_draw_u8(struct invar_context *ctx);
-uint16_t invar_draw_u16(struct invar_context *ctx);
-uint32_t invar_draw_u32(struct invar_context *ctx);
-uint64_t invar_draw_u64(struct invar_context *ctx);
-bool     invar_draw_bool(struct invar_context *ctx);
-
-// Weighted coin flip, p should be a value between 0-100.
-bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p);
-
-/* Draw in [min, max]. */
-int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max);
-
+/* Entry point for a specification. Returns 0 if all tests pass, 1 if a property
+ * failed or gave up, and exits with error code 2 for usage errors. */
 int invar_entry(const struct invar_specification *spec, int argc, char *argv[]);
+
+/* Entry macro for specification verification. */
+#define INVAR_VERIFY(spec) \
+  int main(int argc, char *argv[]) { return invar_entry(spec, argc, argv); }
 
 #endif
