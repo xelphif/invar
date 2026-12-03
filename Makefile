@@ -1,77 +1,85 @@
 # invar — property-based testing for C
 #
 # Layout:
-#   src/    sources and headers
-#   build/  object files and dependency files
-#   bin/    linked executables
+#   src/       sources
+#   include/   headers
+#   example/   example specifications
+#   build/     object files and dependency files (mirrors the source tree)
+#   bin/       linked executables
 #
 # Targets:
-#   make            normal build        -> build/, bin/
-#   make san        ASan + UBSan build  -> build/san/, bin/san/
-#   make run        build and run the example
-#   make run-san    build and run the example under sanitizers
-#   make clean      remove build/ and bin/
+#   make                  normal build        -> build/, bin/
+#   make san              ASan + UBSan build  -> build/san/, bin/san/
+#   make run-<name>       build and run the example by name
+#   make run-san-<name>   build and run the example by name under sanitizers
+#   make run-all          build and run all examples
+#   make clean            remove build/ and bin/
 
-CC      ?= cc
-CSTD    := -std=gnu23
-WARN    := -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-CFLAGS  ?= -O2 -g
-CPPFLAGS += -Isrc -MMD -MP
-LDFLAGS ?=
-LDLIBS  ?=
-
-SAN_FLAGS := -fsanitize=address,undefined -fno-sanitize-recover=all \
-             -fno-omit-frame-pointer
+CC       ?= cc
+CSTD     := -std=gnu23
+WARN     := -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+CFLAGS   ?= -O2 -g
+CPPFLAGS += -Iinclude -MMD -MP
+LDFLAGS  ?=
+LDLIBS   ?=
 
 # SAN=1 switches every output into its own subdirectory, so sanitized and
 # plain objects never get mixed up and you never need a clean between them.
+#
+# By default a sanitizer report ends the process with exit(1), which invar
+# would show as "exited early with code 1". abort_on_error makes it raise
+# SIGABRT instead, so the failure is reported as a signal like any other crash.
+# The full sanitizer report still goes to stderr.
 ifeq ($(SAN),1)
-  BUILD   := build/san
-  BIN     := bin/san
-  CFLAGS  := -O1 -g $(SAN_FLAGS)
-  LDFLAGS += $(SAN_FLAGS)
+  SAN_FLAGS := -fsanitize=address,undefined -fno-sanitize-recover=all \
+               -fno-omit-frame-pointer
+  SAN_ENV   := ASAN_OPTIONS=abort_on_error=1 \
+               UBSAN_OPTIONS=abort_on_error=1:print_stacktrace=1
+  BUILD     := build/san
+  BIN       := bin/san
+  CFLAGS    := -O1 -g $(SAN_FLAGS)
+  LDFLAGS   += $(SAN_FLAGS)
 else
-  BUILD   := build
-  BIN     := bin
+  SAN_ENV   :=
+  BUILD     := build
+  BIN       := bin
 endif
 
-LIB_SRC := src/invar.c
-LIB_OBJ := $(LIB_SRC:src/%.c=$(BUILD)/%.o)
+LIB_SRC     := src/invar.c
+LIB_OBJ     := $(LIB_SRC:%.c=$(BUILD)/%.o)
 
-EXAMPLE := $(BIN)/example
+EXAMPLE_SRC := $(wildcard example/*.c)
+EXAMPLES    := $(EXAMPLE_SRC:example/%.c=$(BIN)/%)
 
-all: $(EXAMPLE)
+all: $(EXAMPLES)
 
-$(EXAMPLE): $(BUILD)/example.o $(LIB_OBJ) | $(BIN)
+$(EXAMPLES): $(BIN)/%: $(BUILD)/example/%.o $(LIB_OBJ) | $(BIN)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(BUILD)/%.o: src/%.c | $(BUILD)
+# One rule for every object: build/X.o comes from X.c, so the build tree
+# mirrors the source tree (build/src/invar.o, build/example/failures.o).
+$(BUILD)/%.o: %.c
+	@mkdir -p $(@D)
 	$(CC) $(CSTD) $(WARN) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-$(BUILD) $(BIN):
+$(BIN):
 	mkdir -p $@
-
-run: $(EXAMPLE)
-	- ./$(EXAMPLE)
 
 # Re-invoke make with SAN=1 so the variable applies to the whole build.
 san:
 	$(MAKE) SAN=1 all
 
-# By default a sanitizer report ends the process with exit(1), which invar
-# would show as "exited early with code 1". abort_on_error makes it raise
-# SIGABRT instead, so the failure is reported as a signal like any other crash.
-# The full sanitizer report still goes to stderr.
-SAN_ENV := ASAN_OPTIONS=abort_on_error=1 \
-           UBSAN_OPTIONS=abort_on_error=1:print_stacktrace=1
+run-%: $(BIN)/%
+	- $(SAN_ENV) ./$<
 
-run-san:
-	$(MAKE) SAN=1 all
-	- $(SAN_ENV) ./bin/san/example
+run-san-%:
+	$(MAKE) SAN=1 run-$*
+
+run-all: $(EXAMPLES:$(BIN)/%=run-%)
 
 clean:
 	rm -rf build bin
 
--include $(wildcard $(BUILD)/*.d)
+-include $(wildcard $(BUILD)/src/*.d $(BUILD)/example/*.d)
 
-.PHONY: all run san run-san clean
+.PHONY: all san clean run-all
