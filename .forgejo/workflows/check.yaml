@@ -1,4 +1,11 @@
-on: [push]
+on:
+  push:
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - '.gitignore'
+      - '.clang-format'
+      - 'compile_flags.txt'
 
 jobs:
   check:
