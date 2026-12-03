@@ -314,6 +314,38 @@ static void tcopy(struct tape *dest, const struct tape *src) {
   dest->len = src->len;
   memcpy(dest->w, src->w, sizeof(uint64_t) * src->len);
 }
+
+/* Derive entropy using the word's index in the tape and the seed. */
+static uint64_t tentropy(struct tape *t) { return mix(t->seed, t->off); }
+
+/*
+ * Draw a 64 bit word in [0, n] from the choice sequence tape.
+ * During generation, we write the value to the tape. During replay, we read the
+ * already derived indexes until we reach the length of the tape. We also clamp
+ * values based on their respective type where the bound is provided by `n`, in
+ * the event of a word with a larger value than what the type can represent is
+ * moved into place. Once we are past the end of the replay, or at the end of
+ * the tape during generation, set the overrun flag and return 0. `w` is
+ * provided by the caller as a choice rather than a raw value like the one
+ * provided by entropy.
+ */
+static uint64_t tchoose(struct tape *t, uint64_t w, uint64_t n) {
+  if (t->off < t->len) {
+    if (t->w[t->off] > n) t->w[t->off] = n;
+    return t->w[t->off++];
+  }
+
+  // Return zero if we reach the end of the tape during generation or replay.
+  if (t->replay || t->len == t->cap) {
+    t->overrun = true;
+    return 0;
+  }
+
+  // During generation, len == off, so we increment
+  // both together.
+  return t->w[t->len++, t->off++] = w;
+}
+
 /*
  * Memory lifetime management.
  */
@@ -342,47 +374,32 @@ static inline void unwind(struct scope s) {
   }
 }
 
-/*
- * Draw a 64 bit word in [0, n] from the choice sequence tape.
- * During generation, we derive the entropy using the word's index in the
- * tape and the seed. During replay, we read the already derived indexes
- * until we reach the length of the tape. We also clamp values based on
- * their respective type, in the event of a word with a larger value than
- * what the type can represent is moved into place. Once we are past the end
- * of the replay, or at the end of the tape during generation, set the
- * overrun flag and return 0.
- */
-static inline uint64_t draw_word(struct tape *t, uint64_t n) {
-  if (t->off < t->len) {
-    if (t->w[t->off] > n) t->w[t->off] = n;
-    return t->w[t->off++];
-  }
-
-  // Return zero if we reach the end of the tape during generation or replay.
-  if (t->replay || t->len == t->cap) {
-    t->overrun = true;
-    return 0;
-  }
-
-  uint64_t raw = mix(t->seed, t->len);
-  uint64_t w   = n == UINT64_MAX ? raw : raw % (n + 1);
-
-  // During generation, len == off, so we increment
-  // both together.
-  return t->w[t->len++, t->off++] = w;
+static uint64_t bound(uint64_t raw, uint64_t n) {
+  return n == UINT64_MAX ? raw : raw % (n + 1);
 }
 
-uint64_t draw_u64(struct context *ctx) { return draw_word(ctx->t, UINT64_MAX); }
-uint32_t draw_u32(struct context *ctx) { return draw_word(ctx->t, UINT32_MAX); }
-uint16_t draw_u16(struct context *ctx) { return draw_word(ctx->t, UINT16_MAX); }
-uint8_t  draw_u8(struct context *ctx) { return draw_word(ctx->t, UINT8_MAX); }
-bool     draw_bool(struct context *ctx) { return draw_word(ctx->t, 1); }
+static uint64_t draw(struct tape *t, uint64_t n) {
+  uint64_t w = bound(tentropy(t), n);
+  return tchoose(t, w, n);
+}
+
+uint64_t draw_u64(struct context *ctx) { return draw(ctx->t, UINT64_MAX); }
+uint32_t draw_u32(struct context *ctx) { return draw(ctx->t, UINT32_MAX); }
+uint16_t draw_u16(struct context *ctx) { return draw(ctx->t, UINT16_MAX); }
+uint8_t  draw_u8(struct context *ctx) { return draw(ctx->t, UINT8_MAX); }
+bool     draw_bool(struct context *ctx) { return draw(ctx->t, 1); }
+
+// Weighted coin flip, p should be a value between 0-100.
+bool draw_bernoulli(struct context *ctx, uint64_t p) {
+  if (p > 100) die("p should be a percentage value in the range [0, 100]");
+  bool choice = tentropy(ctx->t) % 100 < p;
+  return tchoose(ctx->t, choice, 1);
+}
 
 int64_t draw_range(struct context *ctx, int64_t min, int64_t max) {
   if (max < min) die("range must have min <= max");
 
-  return (int64_t)((uint64_t)min +
-                   draw_word(ctx->t, (uint64_t)max - (uint64_t)min));
+  return (int64_t)((uint64_t)min + draw(ctx->t, (uint64_t)max - (uint64_t)min));
 }
 
 /*
