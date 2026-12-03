@@ -75,6 +75,9 @@ uint32_t draw_u32(struct context *ctx);
 uint64_t draw_u64(struct context *ctx);
 bool     draw_bool(struct context *ctx);
 
+// Weighted coin flip, p should be a value between 0-100.
+bool draw_bernoulli(struct context *ctx, uint64_t p);
+
 /* Uniform draw in [min, max]. */
 int64_t draw_range(struct context *ctx, int64_t min, int64_t max);
 
