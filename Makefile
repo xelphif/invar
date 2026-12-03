@@ -13,6 +13,8 @@
 #   make run-<name>       build and run the example by name
 #   make run-san-<name>   build and run the example by name under sanitizers
 #   make run-all          build and run all examples
+#	make check-<name>	  build and run without ignoring exit code
+#	make ci				  build and run check-bst under sanitizers
 #   make clean            remove build/ and bin/
 
 CC       ?= cc
@@ -77,9 +79,15 @@ run-san-%:
 
 run-all: $(EXAMPLES:$(BIN)/%=run-%)
 
+check-%: $(BIN)/%
+	$(SAN_ENV) ./$<
+
+ci:
+	$(MAKE) SAN=1 check-bst
+
 clean:
 	rm -rf build bin
 
 -include $(wildcard $(BUILD)/src/*.d $(BUILD)/example/*.d)
 
-.PHONY: all san clean run-all
+.PHONY: all san clean run-all ci
