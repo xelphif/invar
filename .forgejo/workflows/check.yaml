@@ -1,0 +1,18 @@
+on: [push]
+
+jobs:
+  check:
+    runs-on: codeberg-tiny
+    container:
+      image: gcc:14
+    steps:
+      - name: Checkout
+        run: |
+          git clone "${{ github.server_url }}/${{ github.repository }}.git" .
+          git checkout "${{ github.sha }}"
+
+      - name: Compiler version
+        run: gcc --version
+
+      - name: Test
+        run: make ci CC=gcc
