@@ -124,9 +124,9 @@ INVAR_PROPERTY(cut_list) {
 struct invar_property props[] = {
     INVAR_PROP(must_pass),
     INVAR_PROP(must_fail_first),
-    INVAR_PROP(must_fail_later),
+    INVAR_PROP(must_fail_later, .iterations = 1000),
     INVAR_PROP(must_abort),
-    INVAR_PROP(must_segv_later, .replays = 1),
+    INVAR_PROP(must_segv_later, .iterations = 1000, .replays = 1),
     INVAR_PROP(must_give_up, .capacity = 4),
     INVAR_PROP(must_discard_some, .capacity = 4),
     INVAR_PROP(must_defer),
