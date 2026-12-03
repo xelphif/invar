@@ -145,4 +145,4 @@ struct specification spec = {
     .props = props,
 };
 
-int main() { return verify(&spec); }
+VERIFY(&spec)

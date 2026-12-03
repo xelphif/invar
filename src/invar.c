@@ -10,8 +10,12 @@
  * reproduce any run from the seed and iteration of a trial.
  */
 
+#include <errno.h>
+#include <getopt.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,7 +55,8 @@ struct context {
 /*
  * Error reporting.
  */
-[[noreturn]] static void die(const char *fmt, ...) {
+[[gnu::format(printf, 1, 2)]] [[noreturn]]
+static void die(const char *fmt, ...) {
   va_list args;
   va_start(args, fmt);
 
@@ -740,13 +745,7 @@ static enum verdict check(struct config c, const struct property *prop) {
 /*
  * Verify a specification.
  */
-int verify(const struct specification *spec) {
-
-  const char *env = getenv("NO_COLOR");
-  if (env && env[0] != '\0')
-    color = false;
-  else
-    color = isatty(STDOUT_FILENO);
+static int verify(const struct specification *spec, struct config env) {
 
   int ac[3] = {0};
 
@@ -759,14 +758,112 @@ int verify(const struct specification *spec) {
       .capacity   = TAPE_DEFAULT_CAP,
   };
 
+  struct config c = overlay(defaults, env);
+
   printf("Verifying '%s' specification with seed 0x%016" PRIx64 "\n",
-         spec->name, defaults.seed);
+         spec->name, c.seed);
 
   for (const struct property *prop = spec->props; prop->predicate != NULL;
        prop++)
-    ac[check(defaults, prop)]++;
+    ac[check(c, prop)]++;
 
   result_print_summary(ac);
 
   return ac[FAIL] || ac[SKIP];
+}
+
+[[gnu::format(printf, 4, 5)]] [[noreturn]]
+static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
+                  ...) {
+
+  if (fmt) {
+    va_list args;
+    va_start(args, fmt);
+
+    fprintf(stream, "[ERR] ");
+    vfprintf(stream, fmt, args);
+    fputc('\n', stream);
+
+    va_end(args);
+  }
+
+  fprintf(stream,
+          "Usage: %s [OPTIONS]\n"
+          "  -h | --help                 display this message\n"
+          "\n"
+          "  -s | --seed <num>           set seed for specification\n"
+          "  -i | --iterations <num>     set iterations for specification\n"
+          "\n"
+          "       --no-fork              do not run in a child process\n",
+          cmd);
+
+  exit(code);
+}
+
+static bool parse_u64(const char *str, uint64_t *out, uintmax_t max, int base) {
+  if (str == NULL || str[0] == '\0' || strchr(str, '-') != NULL) return false;
+
+  char *endptr = NULL;
+  errno        = 0;
+  uintmax_t n  = strtoumax(str, &endptr, base);
+
+  if (errno == ERANGE || *endptr != '\0' || n > max) return false;
+
+  *out = n;
+  return true;
+}
+
+int invar_entry(const struct specification *spec, int argc, char *argv[]) {
+
+  const char *colorenv = getenv("NO_COLOR");
+  if (colorenv && colorenv[0] != '\0')
+    color = false;
+  else
+    color = isatty(STDOUT_FILENO);
+
+  struct config env = {0};
+
+  int opt;
+  int nofork = 0;
+
+  struct option long_options[] = {
+      {"seed", required_argument, NULL, 's'},
+      {"iterations", required_argument, NULL, 'i'},
+      {"no-fork", no_argument, &nofork, 1},
+      {"help", no_argument, NULL, 'h'},
+      {NULL, 0, NULL, 0},
+  };
+
+  int option_index = 0;
+  while ((opt = getopt_long(argc, argv, "hs:i:", long_options,
+                            &option_index)) != -1) {
+    switch (opt) {
+    case 0:
+      break;
+    case 'h':
+      usage(stdout, argv[0], 0, NULL);
+    case 's':
+      if (!parse_u64(optarg, &env.seed, UINT64_MAX, 0))
+        usage(stderr, argv[0], 2, "invalid seed: %s", optarg);
+      break;
+    case 'i':
+      uint64_t n = 0;
+      if (!parse_u64(optarg, &n, INT_MAX, 10))
+        usage(stderr, argv[0], 2, "invalid iteration count: %s", optarg);
+      else
+        env.iterations = n;
+      break;
+    case '?':
+      usage(stderr, argv[0], 2, NULL);
+    default:
+      abort();
+    }
+  }
+
+  if (optind < argc)
+    usage(stderr, argv[0], 2, "unexpected argument: %s", argv[optind]);
+
+  env.inprocess = nofork;
+
+  return verify(spec, env);
 }

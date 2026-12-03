@@ -57,6 +57,9 @@ struct property {
 #define GENERATOR(type, name, ...) \
   type name(struct context *ctx __VA_OPT__(, ) __VA_ARGS__)
 
+#define VERIFY(spec) \
+  int main(int argc, char *argv[]) { return invar_entry(spec, argc, argv); }
+
 /*
  * specification: full definition of the properties of an object.
  */
@@ -75,8 +78,6 @@ bool     draw_bool(struct context *ctx);
 /* Uniform draw in [min, max]. */
 int64_t draw_range(struct context *ctx, int64_t min, int64_t max);
 
-/* Run every property in a specification and report results. Returns 0 if all
- * properties pass, and 1 if any property failed or gave up. */
-int verify(const struct specification *spec);
+int invar_entry(const struct specification *spec, int argc, char *argv[]);
 
 #endif
