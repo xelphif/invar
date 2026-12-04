@@ -13,8 +13,10 @@
 #   make run-<name>       build and run the example by name
 #   make run-san-<name>   build and run the example by name under sanitizers
 #   make run-all          build and run all examples
-#	make check-<name>	  build and run without ignoring exit code
 #	make ci				  build and run check-bst under sanitizers
+#   make check-<name>     build and run example by name without ignoring exit code
+#   make test-<name>      build and run unit test by name
+#   make test             build and run all unit tests
 #   make clean            remove build/ and bin/
 
 CC       ?= cc
@@ -53,10 +55,10 @@ LIB_OBJ     := $(LIB_SRC:%.c=$(BUILD)/%.o)
 EXAMPLE_SRC := $(wildcard example/*.c)
 EXAMPLES    := $(EXAMPLE_SRC:example/%.c=$(BIN)/%)
 
-all: $(EXAMPLES)
+TEST_SRC    := $(wildcard test/*.c)
+TESTS	    := $(TEST_SRC:test/%.c=$(BIN)/test/%)
 
-$(EXAMPLES): $(BIN)/%: $(BUILD)/example/%.o $(LIB_OBJ) | $(BIN)
-	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+all: $(EXAMPLES)
 
 # One rule for every object: build/X.o comes from X.c, so the build tree
 # mirrors the source tree (build/src/invar.o, build/example/failures.o).
@@ -64,7 +66,15 @@ $(BUILD)/%.o: %.c
 	@mkdir -p $(@D)
 	$(CC) $(CSTD) $(WARN) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-$(BIN):
+$(EXAMPLES): $(BIN)/%: $(BUILD)/example/%.o $(LIB_OBJ) | $(BIN)
+	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+$(BUILD)/test/%.o: CPPFLAGS += -Isrc
+
+$(TESTS): $(BIN)/test/%: $(BUILD)/test/%.o | $(BIN)/test
+	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+$(BIN) $(BIN)/test:
 	mkdir -p $@
 
 # Re-invoke make with SAN=1 so the variable applies to the whole build.
@@ -82,12 +92,17 @@ run-all: $(EXAMPLES:$(BIN)/%=run-%)
 check-%: $(BIN)/%
 	$(SAN_ENV) ./$<
 
+test-%: $(BIN)/test/%
+	$(SAN_ENV) ./$<
+
+test: $(TESTS:$(BIN)/test/%=test-%)
+
 ci:
 	$(MAKE) SAN=1 check-bst
 
 clean:
 	rm -rf build bin
 
--include $(wildcard $(BUILD)/src/*.d $(BUILD)/example/*.d)
+-include $(wildcard $(BUILD)/src/*.d $(BUILD)/example/*.d $(BUILD)/test/*.d)
 
-.PHONY: all san clean run-all ci
+.PHONY: all san clean run-all ci test
