@@ -5,7 +5,7 @@
 [![C23](https://img.shields.io/badge/C-23-blue)](#building)
 [![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey)](#building)
 
-Simple property-based testing framework for small C projects, inspired by works like QuickCheck and Hypothesis. It uses a choice sequence implementation for internal shrinking with each trial and shrinking pass isolated in a forked child process.
+Simple property-based testing framework for small C projects, inspired by works like QuickCheck and Hypothesis. It uses a choice sequence implementation for internal shrinking with each property and shrinking pass isolated in a forked child process.
 
 ## Example
 
@@ -92,7 +92,7 @@ Verifying 'hello_world' specification with seed 0xdeadbeefdeadbeef
        total:   2
 ```
 
-The harness found the minimal failing example (which is just a vector with one element over 50) and reported it to us as instructed by `invar_note`.
+The harness found the local minimal failing example (which is just a vector with one element over 50) and reported it to us as instructed by `invar_note`. It is important to note that as of now, the harness will find a *local minimum* since `reduce` uses a binary search (i.e. if a property fails at a specific number such as 25, it may not find that number with the current implementation).
 
 A fleshed out example is available in [example/bst.c](example/bst.c).
 
@@ -149,6 +149,8 @@ INVAR_PROPERTY(note_test) {
 Where `invar_note` only runs on a final printing run once we have located our shrunken inputs. This property would print the lowest failing value of a, which would be 1.
 
 When a generator overruns the tape, the tape only returns zero. Consequently, it is crucial that we design our generators to treat zeroes as termination (e.g. a list stops adding elements or a tree stops branching). In the event that one is unsure whether a generator will halt or not, we can set the `.timeout` option on our properties to put a time limit (in seconds) for the trial (failing the property if it exceeds).
+
+We must take care in ensuring our predicates and generators adhere to this property of monotonicity in order to ensure the best possible performace from the shrinker.
 
 ## Configuration
 

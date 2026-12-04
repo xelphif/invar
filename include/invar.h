@@ -85,7 +85,7 @@ struct invar_property {
   type name(struct invar_context *ctx [[maybe_unused]] __VA_OPT__(, ) \
                 __VA_ARGS__)
 
-/* Uniform draws over the range of each type. If a tape is exhausted, drawing
+/* Modulo draws over the range of each type. If a tape is exhausted, drawing
  * returns 0. */
 uint8_t  invar_draw_u8(struct invar_context *ctx);
 uint16_t invar_draw_u16(struct invar_context *ctx);
@@ -96,7 +96,9 @@ bool     invar_draw_bool(struct invar_context *ctx);
 /* Weighted coin flip, p should be a value between 0-100, aborts otherwise. */
 bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p);
 
-/* Draw in [min, max]. Aborts if min > max. */
+/* Draw in [min, max]. Aborts if min > max.
+ * TODO: modify draw_range to be monotonic over ranges with negative integers.
+ */
 int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max);
 
 /*
