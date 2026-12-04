@@ -269,6 +269,174 @@ UNIT_TEST(tape_replay_clamp_once) {
   return true;
 }
 
+UNIT_TEST(tape_replay_seed) {
+  struct tape *t = ctx;
+
+  tseed(t, 0xdeadbeef);
+
+  UNIT_CHECK(t->seed == 0xdeadbeef);
+  UNIT_CHECK(!t->overrun);
+
+  tchoose(t, 10, UINT16_MAX);
+
+  UNIT_CHECK(t->len == 1);
+  UNIT_CHECK(t->w[0] == 10);
+  UNIT_CHECK(UNIT_FN(tape_ok, t));
+
+  return true;
+}
+
+UNIT_TEST(tape_copy) {
+  struct t2   *tapes = ctx;
+  struct tape *dest  = tapes->a;
+  struct tape *src   = tapes->b;
+
+  tape_load_array(src, vals, vsize);
+
+  tcopy(dest, src);
+
+  UNIT_CHECK(dest->len == src->len);
+
+  for (size_t i = 0; i < vsize; i++)
+    UNIT_CHECK(dest->w[i] == src->w[i]);
+
+  UNIT_CHECK(UNIT_FN(tape_ok, dest));
+  UNIT_CHECK(UNIT_FN(tape_ok, src));
+
+  return true;
+}
+
+UNIT_TEST(tape_copy_fields) {
+  struct t2   *tapes = ctx;
+  struct tape *dest  = tapes->a;
+  struct tape *src   = tapes->b;
+
+  tape_load_array(src, vals, vsize);
+
+  tseed(dest, 1);
+  trewind(dest);
+
+  size_t cap = dest->cap;
+
+  tcopy(dest, src);
+
+  UNIT_CHECK(dest->seed == 1);
+  UNIT_CHECK(dest->cap == cap);
+  UNIT_CHECK(dest->replay);
+
+  UNIT_CHECK(UNIT_FN(tape_ok, dest));
+  UNIT_CHECK(UNIT_FN(tape_ok, src));
+
+  return true;
+}
+
+UNIT_TEST(tape_copy_limit) {
+  struct t2   *tapes = ctx;
+  struct tape *dest  = tapes->a;
+  struct tape *src   = tapes->b;
+
+  tape_load_array(src, vals, vsize);
+
+  UNIT_CHECK(dest->cap == src->len);
+
+  tcopy(dest, src);
+
+  UNIT_CHECK(UNIT_FN(tape_ok, dest));
+  UNIT_CHECK(UNIT_FN(tape_ok, src));
+
+  return true;
+}
+
+UNIT_TEST(tape_copy_empty) {
+  struct t2   *tapes = ctx;
+  struct tape *dest  = tapes->a;
+  struct tape *src   = tapes->b;
+
+  tcopy(dest, src);
+
+  UNIT_CHECK(dest->len == 0);
+  UNIT_CHECK(dest->off == 0);
+
+  UNIT_CHECK(UNIT_FN(tape_ok, dest));
+  UNIT_CHECK(UNIT_FN(tape_ok, src));
+
+  return true;
+}
+
+UNIT_TEST(tape_shortlex_eq) {
+  struct t2   *tapes = ctx;
+  struct tape *a     = tapes->a;
+  struct tape *b     = tapes->b;
+
+  tape_load_array(a, vals, vsize);
+  tape_load_array(b, vals, vsize);
+
+  UNIT_CHECK(!shortlexcmp(a, b));
+
+  return true;
+}
+
+UNIT_TEST(tape_shortlex_eq_empty) {
+  struct t2   *tapes = ctx;
+  struct tape *a     = tapes->a;
+  struct tape *b     = tapes->b;
+
+  UNIT_CHECK(!shortlexcmp(a, b));
+
+  return true;
+}
+
+UNIT_TEST(tape_shortlex_length) {
+  struct t2   *tapes = ctx;
+  struct tape *a     = tapes->a;
+  struct tape *b     = tapes->b;
+
+  const uint64_t A[] = {0, 0};
+  const uint64_t B[] = {9};
+
+  tape_load_array(a, A, 2);
+  tape_load_array(b, B, 1);
+
+  UNIT_CHECK(shortlexcmp(a, b) > 0);
+  UNIT_CHECK(shortlexcmp(b, a) < 0);
+
+  return true;
+}
+
+UNIT_TEST(tape_shortlex_diff) {
+  struct t2   *tapes = ctx;
+  struct tape *a     = tapes->a;
+  struct tape *b     = tapes->b;
+
+  const uint64_t A[] = {1, 3, 0};
+  const uint64_t B[] = {1, 2, 8};
+
+  tape_load_array(a, A, 3);
+  tape_load_array(b, B, 3);
+
+  UNIT_CHECK(shortlexcmp(a, b) > 0);
+  UNIT_CHECK(shortlexcmp(b, a) < 0);
+
+  return true;
+}
+
+UNIT_TEST(tape_shortlex_diff_last) {
+  struct t2   *tapes = ctx;
+  struct tape *a     = tapes->a;
+  struct tape *b     = tapes->b;
+
+  const uint64_t A[] = {1, 2, 9};
+  const uint64_t B[] = {1, 2, 8};
+
+  tape_load_array(a, A, 3);
+  tape_load_array(b, B, 3);
+
+  UNIT_CHECK(shortlexcmp(a, b) > 0);
+  UNIT_CHECK(shortlexcmp(b, a) < 0);
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(tape_draw, UNIT_FIXTURE(tape)),
 
@@ -284,6 +452,19 @@ struct utest tests[] = {
     UNIT(tape_replay_clamp_limit, UNIT_FIXTURE(tape, replay)),
     UNIT(tape_replay_clamp_limit_almost, UNIT_FIXTURE(tape, replay)),
     UNIT(tape_replay_clamp_once, UNIT_FIXTURE(tape, replay)),
+    UNIT(tape_replay_seed, UNIT_FIXTURE(tape, replay)),
+    UNIT(tape_replay_seed, UNIT_FIXTURE(tape, overrun)),
+
+    UNIT(tape_copy, UNIT_FIXTURE_V(tape, t2)),
+    UNIT(tape_copy_fields, UNIT_FIXTURE_V(tape, t2), UNIT_ARG(size_t, 7)),
+    UNIT(tape_copy_limit, UNIT_FIXTURE_V(tape, t2), UNIT_ARG(size_t, vsize)),
+    UNIT(tape_copy_empty, UNIT_FIXTURE_V(tape, t2)),
+
+    UNIT(tape_shortlex_eq, UNIT_FIXTURE_V(tape, t2)),
+    UNIT(tape_shortlex_eq_empty, UNIT_FIXTURE_V(tape, t2)),
+    UNIT(tape_shortlex_length, UNIT_FIXTURE_V(tape, t2)),
+    UNIT(tape_shortlex_diff, UNIT_FIXTURE_V(tape, t2)),
+    UNIT(tape_shortlex_diff_last, UNIT_FIXTURE_V(tape, t2)),
     {0},
 };
 
