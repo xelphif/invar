@@ -31,10 +31,16 @@ struct utest {
   .setup    = UNIT_FIXTURE_SETUP(fn##__VA_OPT__(_)##__VA_ARGS__), \
   .teardown = UNIT_FIXTURE_TEARDOWN(fn)
 
+#define UNIT_FIXTURE_V(fn, ...)                                   \
+  .setup    = UNIT_FIXTURE_SETUP(fn##__VA_OPT__(_)##__VA_ARGS__), \
+  .teardown = UNIT_FIXTURE_TEARDOWN(fn##__VA_OPT__(_)##__VA_ARGS__)
+
+#define UNIT_FN_SETUP(fn, ...) unit_##fn##_setup __VA_OPT__((__VA_ARGS__))
+
 #define UNIT_SETUP(fn) \
   static void *UNIT_FIXTURE_SETUP(fn)(void *arg [[maybe_unused]])
 #define UNIT_TEARDOWN(fn) \
-  static void UNIT_FIXTURE_TEARDOWN(fn)(void *ptr [[maybe_unused]])
+  static void UNIT_FIXTURE_TEARDOWN(fn)(void *ctx [[maybe_unused]])
 
 #define UNIT_ARGP(type, base) (arg ? *((type *)arg) : base)
 #define UNIT_ARG(type, val) \
