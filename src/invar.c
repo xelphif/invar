@@ -129,6 +129,8 @@ static void tcopy(struct tape *dest, const struct tape *src) {
 
   dest->len = src->len;
   memcpy(dest->w, src->w, sizeof(uint64_t) * src->len);
+
+  trewind(dest);
 }
 
 /* Derive entropy using the word's index in the tape and the seed. */
