@@ -99,7 +99,10 @@ struct tape {
   uint64_t w[];
 };
 
-static void tinit(struct tape *t, size_t capacity) { t->cap = capacity; }
+static void tinit(struct tape *t, size_t capacity) {
+  *t     = (struct tape){0};
+  t->cap = capacity;
+}
 
 /* Rewind tape for replays without affecting the length. */
 static void trewind(struct tape *t) {
