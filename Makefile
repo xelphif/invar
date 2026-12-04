@@ -13,10 +13,10 @@
 #   make run-<name>       build and run the example by name
 #   make run-san-<name>   build and run the example by name under sanitizers
 #   make run-all          build and run all examples
-#	make ci				  build and run check-bst under sanitizers
 #   make check-<name>     build and run example by name without ignoring exit code
 #   make test-<name>      build and run unit test by name
 #   make test             build and run all unit tests
+#   make ci               build and run check-bst and test under sanitizers
 #   make clean            remove build/ and bin/
 
 CC       ?= cc
@@ -98,7 +98,7 @@ test-%: $(BIN)/test/%
 test: $(TESTS:$(BIN)/test/%=test-%)
 
 ci:
-	$(MAKE) SAN=1 check-bst
+	$(MAKE) SAN=1 check-bst test
 
 clean:
 	rm -rf build bin
