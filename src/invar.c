@@ -35,18 +35,20 @@
  * utilities
  */
 
-[[gnu::format(printf, 1, 2)]] [[noreturn]]
-static void die(const char *fmt, ...) {
+[[gnu::format(printf, 3, 4)]] [[noreturn]]
+static void die(const char *filename, int ln, const char *fmt, ...) {
   va_list args;
   va_start(args, fmt);
 
-  fprintf(stderr, "[ERR] ");
+  fprintf(stderr, "%s:%d: ", filename, ln);
   vfprintf(stderr, fmt, args);
   fputc('\n', stderr);
 
   va_end(args);
   abort();
 }
+
+#define die(fmt, ...) die(__FILE__, __LINE__, fmt __VA_OPT__(, ) __VA_ARGS__)
 
 /* FNV-1a hashing algorithm. Further reading:
  * https://en.wikipedia.org/wiki/Fowler-Noll-Vo_hash_function */
@@ -279,6 +281,10 @@ static struct invar_config cfgresolve(struct invar_config          c,
   if (!p->cfg.seed) cfg.seed ^= hash(p->name);
 
   return cfg;
+}
+
+static bool cfgvalid(struct invar_config c) {
+  return c.iterations > 0 && c.capacity > 0;
 }
 
 /*
@@ -766,7 +772,10 @@ static void shrink(struct trial *tr, struct result base) {
 static enum verdict check(struct invar_config          c,
                           const struct invar_property *prop) {
   struct invar_config cfg = cfgresolve(c, prop);
-  struct shared      *shm = shminit(cfg.capacity);
+
+  if (!cfgvalid(cfg)) die("configuration for %s is not valid", prop->name);
+
+  struct shared *shm = shminit(cfg.capacity);
 
   struct trial tr = {
       .prop = prop,
@@ -845,7 +854,7 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
     va_list args;
     va_start(args, fmt);
 
-    fprintf(stream, "[ERR] ");
+    fprintf(stream, "%s: ", cmd);
     vfprintf(stream, fmt, args);
     fputc('\n', stream);
 
@@ -864,6 +873,9 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
 
   exit(code);
 }
+
+#define usage(stream, code, fmt, ...) \
+  usage(stream, argv[0], code, fmt __VA_OPT__(, ) __VA_ARGS__)
 
 static bool uparse(const char *str, uint64_t *out, uintmax_t max, int base) {
   if (str == NULL || str[0] == '\0' || strchr(str, '-') != NULL) return false;
@@ -907,27 +919,26 @@ int invar_entry(const struct invar_specification *spec, int argc,
     case 0:
       break;
     case 'h':
-      usage(stdout, argv[0], 0, NULL);
+      usage(stdout, 0, NULL);
     case 's':
       if (!uparse(optarg, &env.seed, UINT64_MAX, 0))
-        usage(stderr, argv[0], 2, "invalid seed: %s", optarg);
+        usage(stderr, 2, "invalid seed: %s", optarg);
       break;
     case 'i':
       uint64_t n = 0;
-      if (!uparse(optarg, &n, INT_MAX, 10))
-        usage(stderr, argv[0], 2, "invalid iteration count: %s", optarg);
+      if (!uparse(optarg, &n, INT_MAX, 10) || n == 0)
+        usage(stderr, 2, "invalid iteration count: %s", optarg);
       else
         env.iterations = n;
       break;
     case '?':
-      usage(stderr, argv[0], 2, NULL);
+      usage(stderr, 2, NULL);
     default:
       abort();
     }
   }
 
-  if (optind < argc)
-    usage(stderr, argv[0], 2, "unexpected argument: %s", argv[optind]);
+  if (optind < argc) usage(stderr, 2, "unexpected argument: %s", argv[optind]);
 
   env.inprocess = nofork;
 
