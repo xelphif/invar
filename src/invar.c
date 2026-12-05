@@ -268,17 +268,23 @@ static struct invar_config overlay(struct invar_config base,
   return top;
 }
 
-/* Resolve our effective config for our properties */
-static struct invar_config cfgresolve(struct invar_config          c,
-                                      const struct invar_property *p) {
+/* Resolve the effective configuration, maintaining configuration
+ * precedence. */
+static struct invar_config cfgresolve(const struct invar_property *p,
+                                      const struct invar_config    env,
+                                      const struct invar_config    spec,
+                                      const struct invar_config    defaults,
+                                      uint64_t                     seed) {
 
-  struct invar_config cfg = overlay(c, p->cfg);
+  // We overlay all four configurations based on precendence.
+  struct invar_config cfg =
+      overlay(defaults, overlay(spec, overlay(p->cfg, env)));
 
-  // If the property didn't have a seed, make sure we xor in a hash of the
-  // property name in order to make sure each property has a different base
-  // seed (and using the property name means we don't have to rely on ordering
-  // in the specification file)
-  if (!p->cfg.seed) cfg.seed ^= hash(p->name);
+  // We must decide whether to pin the seed or hash with the provided seed. The
+  // parameter `seed` must be one of env, spec, and the default with respect to
+  // the precendence. We take the property's seed if it is present. If not,
+  // the point is moot and we hash with the seed that was resolved in `verify`.
+  cfg.seed = p->cfg.seed ? p->cfg.seed : seed ^ hash(p->name);
 
   return cfg;
 }
@@ -323,7 +329,7 @@ static const char *strcolor(enum color c) {
  * Struct that holds the results of the predicate and exit information of the
  * process. `signal` and `code` only describe predicate failures when `finished`
  * is false (meaning our predicate was interrupted mid execution). Otherwise, we
- * intrepret the presence of a signal or nonzero exit code as an abnormal exit
+ * interpret the presence of a signal or nonzero exit code as an abnormal exit
  * from the process.
  */
 struct result {
@@ -771,11 +777,8 @@ static void shrink(struct trial *tr, struct result base) {
 /* Check a property and return a verdict. */
 static enum verdict check(struct invar_config          c,
                           const struct invar_property *prop) {
-  struct invar_config cfg = cfgresolve(c, prop);
 
-  if (!cfgvalid(cfg)) die("configuration for %s is not valid", prop->name);
-
-  struct shared *shm = shminit(cfg.capacity);
+  struct shared *shm = shminit(c.capacity);
 
   struct trial tr = {
       .prop = prop,
@@ -783,10 +786,10 @@ static enum verdict check(struct invar_config          c,
       .s    = &shm->s,
       .t    = shmtape(shm),
 
-      .cfg = cfg,
+      .cfg = c,
   };
 
-  tinit(tr.t, cfg.capacity);
+  tinit(tr.t, c.capacity);
 
   struct result base = execute(run, &tr);
 
@@ -796,21 +799,21 @@ static enum verdict check(struct invar_config          c,
 
     // If we don't have replays, we don't shrink since we cannot verify if the
     // predicate is flaky.
-    if (!flaky && cfg.replays > 0) shrink(&tr, base);
+    if (!flaky && c.replays > 0) shrink(&tr, base);
   }
 
-  rprint(prop, cfg, &base, tr.s, flaky);
+  rprint(prop, c, &base, tr.s, flaky);
 
   if (failure && !flaky) exhibit(&tr);
 
-  shmfree(shm, cfg.capacity);
+  shmfree(shm, c.capacity);
 
   return base.v;
 }
 
 /* Verify a specification. */
 static int verify(const struct invar_specification *spec,
-                  struct invar_config               env) {
+                  const struct invar_config         env) {
 
   // Stats accumulator.
   //    Indexes:
@@ -821,7 +824,10 @@ static int verify(const struct invar_specification *spec,
   int ac[ERR + 1] = {0};
 
   // Calculate effective config based on the following precedence:
-  // prop -> defaults
+  //
+  //    env -> prop -> spec -> defaults
+  //
+  // Seeds are decided at the property level.
   const struct invar_config defaults = {
       .seed       = getseed(),
       .iterations = PROP_DEFAULT_ITER,
@@ -829,14 +835,21 @@ static int verify(const struct invar_specification *spec,
       .capacity   = TAPE_DEFAULT_CAP,
   };
 
-  struct invar_config c = overlay(defaults, env);
+  uint64_t seed = defaults.seed;
+  if (spec->cfg.seed) seed = spec->cfg.seed;
+  if (env.seed) seed = env.seed;
 
   printf("Verifying '%s' specification with seed 0x%016" PRIx64 "\n",
-         spec->name, c.seed);
+         spec->name, seed);
 
   for (const struct invar_property *prop = spec->props; prop->predicate != NULL;
-       prop++)
+       prop++) {
+
+    struct invar_config c = cfgresolve(prop, env, spec->cfg, defaults, seed);
+    if (!cfgvalid(c)) die("configuration for %s is not valid", prop->name);
+
     ac[check(c, prop)]++;
+  }
 
   sumprint(ac);
 
@@ -873,9 +886,6 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
 
   exit(code);
 }
-
-#define usage(stream, code, fmt, ...) \
-  usage(stream, argv[0], code, fmt __VA_OPT__(, ) __VA_ARGS__)
 
 static bool uparse(const char *str, uint64_t *out, uintmax_t max, int base) {
   if (str == NULL || str[0] == '\0' || strchr(str, '-') != NULL) return false;
@@ -919,26 +929,27 @@ int invar_entry(const struct invar_specification *spec, int argc,
     case 0:
       break;
     case 'h':
-      usage(stdout, 0, NULL);
+      usage(stdout, argv[0], 0, NULL);
     case 's':
       if (!uparse(optarg, &env.seed, UINT64_MAX, 0))
-        usage(stderr, 2, "invalid seed: %s", optarg);
+        usage(stderr, argv[0], 2, "invalid seed: %s", optarg);
       break;
     case 'i':
       uint64_t n = 0;
       if (!uparse(optarg, &n, INT_MAX, 10) || n == 0)
-        usage(stderr, 2, "invalid iteration count: %s", optarg);
+        usage(stderr, argv[0], 2, "invalid iteration count: %s", optarg);
       else
         env.iterations = n;
       break;
     case '?':
-      usage(stderr, 2, NULL);
+      usage(stderr, argv[0], 2, NULL);
     default:
       abort();
     }
   }
 
-  if (optind < argc) usage(stderr, 2, "unexpected argument: %s", argv[optind]);
+  if (optind < argc)
+    usage(stderr, argv[0], 2, "unexpected argument: %s", argv[optind]);
 
   env.inprocess = nofork;
 

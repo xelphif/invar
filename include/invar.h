@@ -107,6 +107,7 @@ int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max);
 struct invar_specification {
   const char                  *name;
   const struct invar_property *props;
+  struct invar_config          cfg;
 };
 
 /* Entry point for a specification. Returns 0 if all tests pass, 1 if a property
