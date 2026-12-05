@@ -485,8 +485,15 @@ static void isolate(trial_fn fn, struct trial *tr) {
 
   if (cpid == -1) die("failed to fork process");
 
-  int status;
-  waitpid(cpid, &status, 0);
+  int   status;
+  pid_t pid;
+  errno = 0;
+
+  do {
+    pid = waitpid(cpid, &status, 0);
+  } while (pid == -1 && errno == EINTR);
+
+  if (pid == -1) die("failed to read status from child: %s", strerror(errno));
 
   r->signaled = WIFSIGNALED(status);
   r->code     = r->signaled ? WTERMSIG(status) : WEXITSTATUS(status);
