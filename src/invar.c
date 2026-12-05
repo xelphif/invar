@@ -341,13 +341,14 @@ struct result_str {
 };
 
 static struct result_str result_str[] = {
-    [FAIL] = {"FAIL", RED},
-    [OK]   = {"OK", GREEN},
+    [FAIL] = {"FAIL", RED   },
+    [OK]   = {"OK",   GREEN },
     [SKIP] = {"SKIP", YELLOW},
 };
 
 static void rprint(const struct invar_property *prop, struct invar_config cfg,
                    struct result *r, struct stats *s, bool flaky) {
+
   printf("  %s%-4s%s %s%s%s", colorstr(result_str[r->v].c),
          result_str[r->v].str, colorstr(RESET), colorstr(BOLD), prop->name,
          colorstr(RESET));
@@ -870,11 +871,11 @@ int invar_entry(const struct invar_specification *spec, int argc,
   int nofork = 0;
 
   struct option long_options[] = {
-      {"seed", required_argument, NULL, 's'},
-      {"iterations", required_argument, NULL, 'i'},
-      {"no-fork", no_argument, &nofork, 1},
-      {"help", no_argument, NULL, 'h'},
-      {NULL, 0, NULL, 0},
+      {"seed",       required_argument, NULL,    's'},
+      {"iterations", required_argument, NULL,    'i'},
+      {"no-fork",    no_argument,       &nofork, 1  },
+      {"help",       no_argument,       NULL,    'h'},
+      {NULL,         0,                 NULL,    0  },
   };
 
   int option_index = 0;
