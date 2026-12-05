@@ -121,12 +121,27 @@ INVAR_PROPERTY(cut_list) {
   return out;
 }
 
+INVAR_PROPERTY(must_leak) {
+  // volatile forces the store, so the compiler cannot elide the allocation
+  void *volatile leak = malloc(16);
+  (void)leak;
+
+  return true;
+}
+
+INVAR_PROPERTY(must_leak_and_fail) {
+  void *volatile leak = malloc(16);
+  (void)leak;
+
+  return invar_draw_u8(ctx) < 200;
+}
+
 struct invar_property props[] = {
     INVAR_PROP(must_pass),
     INVAR_PROP(must_fail_first),
     INVAR_PROP(must_fail_later, .iterations = 1000),
     INVAR_PROP(must_abort),
-    INVAR_PROP(must_segv_later, .iterations = 1000, .replays = 1),
+    INVAR_PROP(must_segv_later, .iterations = 1000, .replays = -1),
     INVAR_PROP(must_give_up, .capacity = 4),
     INVAR_PROP(must_discard_some, .capacity = 4),
     INVAR_PROP(must_defer),
@@ -136,6 +151,8 @@ struct invar_property props[] = {
     INVAR_PROP(irrelevant_word),
     INVAR_PROP(dependent_word),
     INVAR_PROP(cut_list),
+    INVAR_PROP(must_leak),
+    INVAR_PROP(must_leak_and_fail),
     {0},
 
 };

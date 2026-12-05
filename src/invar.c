@@ -294,7 +294,7 @@ enum color {
 };
 
 static bool        color;
-static const char *colorstr(enum color c) {
+static const char *strcolor(enum color c) {
   if (!color) return "";
 
   switch (c) {
@@ -313,26 +313,33 @@ static const char *colorstr(enum color c) {
   return "";
 }
 
+/*
+ * Struct that holds the results of the predicate and exit information of the
+ * process. `signal` and `code` only describe predicate failures when `finished`
+ * is false (meaning our predicate was interrupted mid execution). Otherwise, we
+ * intrepret the presence of a signal or nonzero exit code as an abnormal exit
+ * from the process.
+ */
 struct result {
   /* Exit statuses for trials to be stored in a result. FAIL and OK must stay
    * at their indexes of 0 and 1 respectively in order to preserve boolean
    * indexing.
    */
-  enum verdict { FAIL, OK, SKIP } v;
+  enum verdict { FAIL, OK, SKIP, ERR } v;
 
-  bool signaled;
-  bool finished;
-  int  code;
+  bool signal;   // Whether or not the child process was signaled.
+  bool finished; // Whether the predicate finished executing.
+  int  code;     // Exit or signal code depending on the value of `signal`.
 };
 
 static bool resultcmp(struct result a, struct result b) {
-  return (a.finished == b.finished) && (a.signaled == b.signaled) &&
-         (a.code == b.code) && (a.v == b.v);
+  return (a.finished == b.finished) && (a.v == b.v) &&
+         (a.finished || ((a.signal == b.signal) && (a.code == b.code)));
 }
 
 struct stats {
-  int iter;
-  int skipped;
+  int iter;    // Index of the current iteration.
+  int skipped; // Counts the amount of discarded trials.
 };
 
 struct result_str {
@@ -344,55 +351,59 @@ static struct result_str result_str[] = {
     [FAIL] = {"FAIL", RED   },
     [OK]   = {"OK",   GREEN },
     [SKIP] = {"SKIP", YELLOW},
+    [ERR]  = {"ERR",  RED   },
 };
 
 static void rprint(const struct invar_property *prop, struct invar_config cfg,
                    struct result *r, struct stats *s, bool flaky) {
 
-  printf("  %s%-4s%s %s%s%s", colorstr(result_str[r->v].c),
-         result_str[r->v].str, colorstr(RESET), colorstr(BOLD), prop->name,
-         colorstr(RESET));
-
-  if (r->v == OK) {
-    printf("\n");
-    return;
-  }
+  printf("  %s%-4s%s %s%s%s", strcolor(result_str[r->v].c),
+         result_str[r->v].str, strcolor(RESET), strcolor(BOLD), prop->name,
+         strcolor(RESET));
 
   if (r->v == SKIP) printf(" -- gave up after %d discards", s->skipped);
-
-  if (flaky) printf(" (%sflaky%s)", colorstr(YELLOW), colorstr(RESET));
+  if (flaky) printf(" (%sflaky%s)", strcolor(YELLOW), strcolor(RESET));
 
   printf("\n");
 
-  if (r->v == SKIP) return;
+  if (r->v == OK || r->v == SKIP) return;
 
   printf("       seed:    0x%016" PRIx64, cfg.seed);
 
-  printf(", iteration %d", s->iter);
+  if (r->v == FAIL) printf(", iteration %d", s->iter);
 
   printf("\n");
 
-  if (r->signaled)
-    printf("     %s!%s signal:  %s\n", colorstr(RED), colorstr(RESET),
-           strsignal(r->code));
-  else if (!r->finished)
-    printf("     %s!%s exited:  predicate exited early with code %d\n",
-           colorstr(YELLOW), colorstr(RESET), r->code);
+  if (!r->finished) {
+    if (r->signal)
+      printf("     %s!%s signal:  %s\n", strcolor(RED), strcolor(RESET),
+             strsignal(r->code));
+    else
+      printf("     %s!%s exited:  predicate exited early with code %d\n",
+             strcolor(YELLOW), strcolor(RESET), r->code);
+  } else if (r->v == ERR)
+    printf("     %s!%s err:     child exited abnormally after the predicate "
+           "returned; see stderr\n",
+           strcolor(RED), strcolor(RESET));
 }
 
-static void sumprint(int ac[3]) {
+static void sumprint(int ac[ERR + 1]) {
   int passed  = ac[OK];
   int failed  = ac[FAIL];
   int skipped = ac[SKIP];
+  int errors  = ac[ERR];
 
   printf("\n"
          "  %s**** summary%s\n"
          "       passed:  %d\n"
          "       failed:  %d\n"
-         "       skipped: %d\n"
-         "       total:   %d\n",
-         colorstr(BOLD), colorstr(RESET), passed, failed, skipped,
-         passed + failed + skipped);
+         "       skipped: %d\n",
+         strcolor(BOLD), strcolor(RESET), passed, failed, skipped);
+
+  if (errors)
+    printf("     %s!%s errors:  %d\n", strcolor(RED), strcolor(RESET), errors);
+
+  printf("       total:   %d\n", passed + failed + skipped + errors);
 }
 
 /* Display 'note' calls, which display counterexamples after shrinking. */
@@ -402,12 +413,12 @@ void invar_note(struct invar_context *ctx, const char *fmt, ...) {
 
   if (!pr->print) return;
 
-  if (!pr->count++) printf("\n       counterexample:\n");
+  if (!pr->count++) printf("       counterexample:\n");
 
   va_list args;
   va_start(args, fmt);
 
-  printf("         ");
+  printf("       |  ");
   vprintf(fmt, args);
   printf("\n");
 
@@ -488,16 +499,21 @@ static void isolate(trial_fn fn, struct trial *tr) {
 
   int   status;
   pid_t pid;
-  errno = 0;
-
   do {
     pid = waitpid(cpid, &status, 0);
   } while (pid == -1 && errno == EINTR);
 
   if (pid == -1) die("failed to read status from child: %s", strerror(errno));
 
-  r->signaled = WIFSIGNALED(status);
-  r->code     = r->signaled ? WTERMSIG(status) : WEXITSTATUS(status);
+  r->signal = WIFSIGNALED(status);
+  r->code   = r->signal ? WTERMSIG(status) : WEXITSTATUS(status);
+
+  // The child process may crash after the predicate has already returned (due
+  // to, say, a leak), so if we notice a signal or nonzero exit code after the
+  // fact, we mark the run as an error, which takes precedence over a regular
+  // predicate failure, to inspect further. If the trials are run inprocess,
+  // leaks are aborted via sanitizer.
+  if (r->finished && (r->signal || r->code > 0)) r->v = ERR;
 }
 
 static struct result execute(trial_fn fn, struct trial *tr) {
@@ -765,8 +781,8 @@ static enum verdict check(struct invar_config          c,
 
   struct result base = execute(run, &tr);
 
-  bool flaky = false;
-  if (base.v == FAIL) {
+  bool flaky = false, failure = base.v == FAIL;
+  if (failure) {
     flaky = isflaky(&tr, base);
 
     // If we don't have replays, we don't shrink since we cannot verify if the
@@ -776,7 +792,7 @@ static enum verdict check(struct invar_config          c,
 
   rprint(prop, cfg, &base, tr.s, flaky);
 
-  if (base.v == FAIL && !flaky) exhibit(&tr);
+  if (failure && !flaky) exhibit(&tr);
 
   shmfree(shm, cfg.capacity);
 
@@ -787,7 +803,13 @@ static enum verdict check(struct invar_config          c,
 static int verify(const struct invar_specification *spec,
                   struct invar_config               env) {
 
-  int ac[3] = {0};
+  // Stats accumulator.
+  //    Indexes:
+  //        0 - FAIL
+  //        1 - OK
+  //        2 - SKIP
+  //        3 - ERR
+  int ac[ERR + 1] = {0};
 
   // Calculate effective config based on the following precedence:
   // prop -> defaults
@@ -809,7 +831,7 @@ static int verify(const struct invar_specification *spec,
 
   sumprint(ac);
 
-  return ac[FAIL] || ac[SKIP];
+  return ac[FAIL] || ac[SKIP] || ac[ERR];
 }
 
 /*
