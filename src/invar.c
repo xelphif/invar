@@ -951,6 +951,76 @@ enum opts {
   OPT_NOFORK,
 };
 
+static void parse(int argc, char *argv[], struct invar_config *env,
+                  struct selection *sel) {
+
+  *env = (struct invar_config){0};
+  *sel = (struct selection){
+      .iteration = -1,
+  };
+
+  int           opt;
+  char         *seedstr        = NULL;
+  struct option long_options[] = {
+      {"seed",    required_argument, NULL, 's'       },
+      {"trials",  required_argument, NULL, 't'       },
+      {"replays", required_argument, NULL, 'r'       },
+      {"once",    no_argument,       NULL, OPT_ONCE  },
+      {"no-fork", no_argument,       NULL, OPT_NOFORK},
+      {"help",    no_argument,       NULL, 'h'       },
+      {NULL,      0,                 NULL, 0         },
+  };
+
+  while ((opt = getopt_long(argc, argv, "hs:t:r:", long_options, NULL)) != -1) {
+    switch (opt) {
+    case OPT_ONCE:
+      sel->once = true;
+      break;
+
+    case OPT_NOFORK:
+      env->inprocess = true;
+      break;
+
+    case 'h':
+      usage(stdout, argv[0], 0, NULL);
+
+    case 's':
+      seedstr = optarg;
+      break;
+
+    case 't':
+      uint64_t n = 0;
+      if (!uparse(optarg, &n, INT_MAX, 10) || n == 0)
+        usage(stderr, argv[0], 2, "invalid trial count: %s", optarg);
+      else
+        env->trials = n;
+      break;
+
+    case 'r':
+      int64_t x = 0;
+      if (!iparse(optarg, &x, INT_MIN, INT_MAX, 10) || x == 0)
+        usage(stderr, argv[0], 2, "invalid replay count: %s", optarg);
+      else
+        env->replays = x;
+      break;
+
+    case '?':
+      usage(stderr, argv[0], 2, NULL);
+
+    default:
+      abort();
+    }
+  }
+
+  if (sel->once && argc - optind != 1)
+    usage(stderr, argv[0], 2, "--once takes exactly one property name");
+
+  if (!sparse(seedstr, &env->seed, &sel->iteration, sel->once))
+    usage(stderr, argv[0], 2, "invalid seed: %s", seedstr);
+
+  sel->patterns = optind < argc ? &argv[optind] : NULL;
+}
+
 /* Match based on mode. If the `--once` flag has been enabled, we match strings
  * exactly, otherwise we use globbing. */
 static bool match(const char *pattern, const char *name, bool once) {
@@ -1033,71 +1103,10 @@ int invar_entry(const struct invar_specification *spec, int argc,
   else
     color = isatty(STDOUT_FILENO);
 
-  struct invar_config env = {0};
-  struct selection    sel = {
-      .iteration = -1,
-  };
+  struct invar_config env;
+  struct selection    sel;
 
-  int           opt;
-  char         *seedstr        = NULL;
-  struct option long_options[] = {
-      {"seed",    required_argument, NULL, 's'       },
-      {"trials",  required_argument, NULL, 't'       },
-      {"replays", required_argument, NULL, 'r'       },
-      {"once",    no_argument,       NULL, OPT_ONCE  },
-      {"no-fork", no_argument,       NULL, OPT_NOFORK},
-      {"help",    no_argument,       NULL, 'h'       },
-      {NULL,      0,                 NULL, 0         },
-  };
-
-  while ((opt = getopt_long(argc, argv, "hs:t:r:", long_options, NULL)) != -1) {
-    switch (opt) {
-    case OPT_ONCE:
-      sel.once = true;
-      break;
-
-    case OPT_NOFORK:
-      env.inprocess = true;
-      break;
-
-    case 'h':
-      usage(stdout, argv[0], 0, NULL);
-
-    case 's':
-      seedstr = optarg;
-      break;
-
-    case 't':
-      uint64_t n = 0;
-      if (!uparse(optarg, &n, INT_MAX, 10) || n == 0)
-        usage(stderr, argv[0], 2, "invalid trial count: %s", optarg);
-      else
-        env.trials = n;
-      break;
-
-    case 'r':
-      int64_t x = 0;
-      if (!iparse(optarg, &x, INT_MIN, INT_MAX, 10) || x == 0)
-        usage(stderr, argv[0], 2, "invalid replay count: %s", optarg);
-      else
-        env.replays = x;
-      break;
-
-    case '?':
-      usage(stderr, argv[0], 2, NULL);
-
-    default:
-      abort();
-    }
-  }
-
-  if (sel.once && argc - optind != 1)
-    usage(stderr, argv[0], 2, "--once takes exactly one property name");
-
-  if (!sparse(seedstr, &env.seed, &sel.iteration, sel.once))
-    usage(stderr, argv[0], 2, "invalid seed: %s", seedstr);
-
-  sel.patterns = optind < argc ? &argv[optind] : NULL;
+  parse(argc, argv, &env, &sel);
 
   // Check if any patterns do not match any property names and error out.
   const char *unseen = unmatched(spec, sel);
