@@ -329,10 +329,7 @@ static const char *strcolor(enum color c) {
 
 /*
  * Struct that holds the results of the predicate and exit information of the
- * process. `signal` and `code` only describe predicate failures when `finished`
- * is false (meaning our predicate was interrupted mid execution). Otherwise, we
- * interpret the presence of a signal or nonzero exit code as an abnormal exit
- * from the process.
+ * process.
  */
 struct result {
   /* Exit statuses for trials to be stored in a result. FAIL and OK must stay
@@ -341,14 +338,14 @@ struct result {
    */
   enum verdict { FAIL, OK, SKIP, ERR } v;
 
-  bool signal;   // Whether or not the child process was signaled.
-  bool finished; // Whether the predicate finished executing.
-  int  code;     // Exit or signal code depending on the value of `signal`.
+  /* Describes process endings. `PENDING` must be first as it represents the
+   * initial state for run. */
+  enum ending { PENDING, RETURNED, EXITED, SIGNALED } e;
+  int code; // Exit or signal code depending on the value of `e`.
 };
 
 static bool resultcmp(struct result a, struct result b) {
-  return (a.finished == b.finished) && (a.v == b.v) &&
-         (a.finished || ((a.signal == b.signal) && (a.code == b.code)));
+  return (a.v == b.v) && (a.e == b.e) && (a.code == b.code);
 }
 
 struct stats {
@@ -406,14 +403,13 @@ static void rprint(const struct invar_property *prop, struct result *r,
 
   printf("\n");
 
-  if (!r->finished) {
-    if (r->signal)
-      printf("     %s!%s signal:  %s\n", strcolor(RED), strcolor(RESET),
-             strsignal(r->code));
-    else
-      printf("     %s!%s exited:  predicate exited early with code %d\n",
-             strcolor(YELLOW), strcolor(RESET), r->code);
-  } else if (r->v == ERR)
+  if (r->e == SIGNALED)
+    printf("     %s!%s signal:  %s\n", strcolor(RED), strcolor(RESET),
+           strsignal(r->code));
+  else if (r->e == EXITED)
+    printf("     %s!%s exited:  predicate exited early with code %d\n",
+           strcolor(YELLOW), strcolor(RESET), r->code);
+  else if (r->v == ERR)
     printf("     %s!%s err:     child exited abnormally after the predicate "
            "returned; see stderr\n",
            strcolor(RED), strcolor(RESET));
@@ -525,8 +521,8 @@ static void isolate(trial_fn fn, struct trial *tr) {
   pid_t cpid = fork();
 
   if (cpid == 0) {
-    r->v        = fn(tr);
-    r->finished = true;
+    r->v = fn(tr);
+    r->e = RETURNED;
     exit(EXIT_SUCCESS);
   }
 
@@ -540,15 +536,22 @@ static void isolate(trial_fn fn, struct trial *tr) {
 
   if (pid == -1) die("failed to read status from child: %s", strerror(errno));
 
-  r->signal = WIFSIGNALED(status);
-  r->code   = r->signal ? WTERMSIG(status) : WEXITSTATUS(status);
+  bool signaled = WIFSIGNALED(status), exited = WIFEXITED(status);
+
+  if (signaled) r->code = WTERMSIG(status);
+  if (exited) r->code = WEXITSTATUS(status);
 
   // The child process may crash after the predicate has already returned (due
   // to, say, a leak), so if we notice a signal or nonzero exit code after the
   // fact, we mark the run as an error, which takes precedence over a regular
   // predicate failure, to inspect further. If the trials are run inprocess,
   // leaks are aborted via sanitizer.
-  if (r->finished && (r->signal || r->code > 0)) r->v = ERR;
+  if (r->e == RETURNED && (signaled || r->code != 0)) r->v = ERR;
+
+  if (r->e == PENDING) {
+    if (signaled) r->e = SIGNALED;
+    if (exited) r->e = EXITED;
+  }
 }
 
 static struct result execute(trial_fn fn, struct trial *tr) {
@@ -556,12 +559,11 @@ static struct result execute(trial_fn fn, struct trial *tr) {
   const struct invar_property *prop = tr->prop;
   struct result               *r    = tr->r;
 
-  r->finished = false;
-  r->v        = FAIL;
+  *r = (struct result){0};
 
   if (prop->cfg.inprocess) {
-    r->v        = fn(tr);
-    r->finished = true;
+    r->v = fn(tr);
+    r->e = RETURNED;
   } else {
     isolate(fn, tr);
   }

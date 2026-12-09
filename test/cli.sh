@@ -128,6 +128,11 @@ expect 0 "$B/bst" --once 'delete_f*'
 expect 2 "$B/bst" --once 'insert_*'
 shows "'insert_*' matched 3 properties" "$B/bst" --once 'insert_*'
 
+# process ending classification
+
+shows "signal:  Aborted" "$B/failures" -s 0x1234
+shows "exited:  predicate exited early with code 0" "$B/failures" -s 0x1234
+
 if [ "$fail" = 0 ]; then
   echo "cli: $cases cases passed"
 else
