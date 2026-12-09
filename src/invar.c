@@ -217,7 +217,7 @@ static uint64_t tchoose(struct tape *t, uint64_t w, uint64_t n) {
 }
 
 /*
- * memory lifetime management
+ * context
  */
 
 struct deferral {
@@ -307,76 +307,30 @@ int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max) {
   return (int64_t)((uint64_t)min + draw(ctx->t, (uint64_t)max - (uint64_t)min));
 }
 
-/*
- * configuration
- */
+/* Display 'note' calls, which display counterexamples after shrinking. */
+[[gnu::format(printf, 2, 3)]]
+void invar_note(struct invar_context *ctx, const char *fmt, ...) {
+  struct printer *pr = &ctx->pr;
 
-static struct invar_config overlay(struct invar_config base,
-                                   struct invar_config top) {
-#define X(type, name) \
-  if (!top.name) top.name = base.name;
-  INVAR_CONFIG_FIELDS(X)
-#undef X
-  return top;
-}
+  if (!pr->print) return;
 
-struct selection {
-  char **patterns;
-  bool   once;
-  int    iteration;
-};
+  if (!pr->count++) printf("       counterexample:\n");
 
-/* Resolve the effective configuration, maintaining configuration
- * precedence. */
-static struct invar_config cfgresolve(const struct invar_property *p,
-                                      const struct invar_config    env,
-                                      const struct invar_config    inherited) {
+  va_list args;
+  va_start(args, fmt);
 
-  // We overlay all three configurations based on precedence.
-  struct invar_config cfg = overlay(inherited, overlay(p->cfg, env));
+  printf("       |  ");
+  vprintf(fmt, args);
+  printf("\n");
 
-  // We prioritize a pinned seed in the property config, defaulting to our
-  // inherited seed hashed with the property name.
-  cfg.seed = p->cfg.seed ? p->cfg.seed : inherited.seed ^ hash(p->name);
+  va_end(args);
 
-  return cfg;
-}
-
-static bool cfgvalid(struct invar_config c) {
-  return c.trials > 0 && c.capacity > 0;
+  fflush(stdout);
 }
 
 /*
- * results and output
+ * results
  */
-
-enum color {
-  RESET,
-  BOLD,
-  RED,
-  GREEN,
-  YELLOW,
-};
-
-static bool        color;
-static const char *strcolor(enum color c) {
-  if (!color) return "";
-
-  switch (c) {
-  case RESET:
-    return "\033[0m";
-  case BOLD:
-    return "\033[1m";
-  case RED:
-    return "\033[1;31m";
-  case GREEN:
-    return "\033[1;32m";
-  case YELLOW:
-    return "\033[1;33m";
-  }
-
-  return "";
-}
 
 /*
  * Struct that holds the results of the predicate and exit information of the
@@ -403,110 +357,6 @@ struct stats {
   int iter;    // Index of the current iteration.
   int skipped; // Counts the amount of discarded trials.
 };
-
-struct result_str {
-  const char *str;
-  enum color  c;
-};
-
-static struct result_str result_str[] = {
-    [FAIL] = {"FAIL", RED   },
-    [OK]   = {"OK",   GREEN },
-    [SKIP] = {"SKIP", YELLOW},
-    [ERR]  = {"ERR",  RED   },
-};
-
-static void hprint(const struct invar_specification *spec,
-                   const struct selection           *sel) {
-  if (sel->once) return;
-
-  printf("Verifying '%s%s%s' specification with seed 0x%016" PRIx64,
-         strcolor(BOLD), spec->name, strcolor(RESET), spec->cfg.seed);
-
-  if (sel->patterns) {
-    printf(" (patterns: ");
-    char **pattern;
-    for (pattern = sel->patterns; *(pattern + 1); pattern++)
-      printf("%s, ", *pattern);
-    printf("%s)", *pattern);
-  }
-
-  printf("\n");
-}
-
-static void rprint(const struct invar_property *prop, struct result *r,
-                   struct stats *s, bool flaky) {
-
-  printf("  %s%-4s%s %s%s%s", strcolor(result_str[r->v].c),
-         result_str[r->v].str, strcolor(RESET), strcolor(BOLD), prop->name,
-         strcolor(RESET));
-
-  if (r->v == SKIP) printf(" -- gave up after %d discards", s->skipped);
-  if (flaky) printf(" (%sflaky%s)", strcolor(YELLOW), strcolor(RESET));
-
-  printf("\n");
-
-  if (r->v == OK || r->v == SKIP) return;
-
-  printf("       seed:    0x%016" PRIx64, prop->cfg.seed);
-
-  if (r->v == FAIL) printf(", iteration %d", s->iter);
-
-  printf("\n");
-
-  if (r->e == SIGNALED)
-    printf("     %s!%s signal:  %s\n", strcolor(RED), strcolor(RESET),
-           strsignal(r->code));
-  else if (r->e == EXITED)
-    printf("     %s!%s exited:  predicate exited early with code %d\n",
-           strcolor(YELLOW), strcolor(RESET), r->code);
-  else if (r->v == ERR)
-    printf("     %s!%s err:     child exited abnormally after the predicate "
-           "returned; see stderr\n",
-           strcolor(RED), strcolor(RESET));
-}
-
-static void sumprint(int ac[ERR + 1], const struct selection *sel) {
-  if (sel->once) return;
-
-  int passed  = ac[OK];
-  int failed  = ac[FAIL];
-  int skipped = ac[SKIP];
-  int errors  = ac[ERR];
-
-  printf("\n"
-         "  %s**** summary%s\n"
-         "       passed:  %d\n"
-         "       failed:  %d\n"
-         "       skipped: %d\n",
-         strcolor(BOLD), strcolor(RESET), passed, failed, skipped);
-
-  if (errors)
-    printf("     %s!%s errors:  %d\n", strcolor(RED), strcolor(RESET), errors);
-
-  printf("       total:   %d\n", passed + failed + skipped + errors);
-}
-
-/* Display 'note' calls, which display counterexamples after shrinking. */
-[[gnu::format(printf, 2, 3)]]
-void invar_note(struct invar_context *ctx, const char *fmt, ...) {
-  struct printer *pr = &ctx->pr;
-
-  if (!pr->print) return;
-
-  if (!pr->count++) printf("       counterexample:\n");
-
-  va_list args;
-  va_start(args, fmt);
-
-  printf("       |  ");
-  vprintf(fmt, args);
-  printf("\n");
-
-  va_end(args);
-
-  fflush(stdout);
-}
 
 /*
  * shared memory
@@ -812,6 +662,269 @@ static void shrink(struct trial *tr, struct result base) {
 }
 
 /*
+ * reporting
+ */
+
+enum color {
+  RESET,
+  BOLD,
+  RED,
+  GREEN,
+  YELLOW,
+};
+
+static bool        color;
+static const char *strcolor(enum color c) {
+  if (!color) return "";
+
+  switch (c) {
+  case RESET:
+    return "\033[0m";
+  case BOLD:
+    return "\033[1m";
+  case RED:
+    return "\033[1;31m";
+  case GREEN:
+    return "\033[1;32m";
+  case YELLOW:
+    return "\033[1;33m";
+  }
+
+  return "";
+}
+
+struct result_str {
+  const char *str;
+  enum color  c;
+};
+
+static struct result_str result_str[] = {
+    [FAIL] = {"FAIL", RED   },
+    [OK]   = {"OK",   GREEN },
+    [SKIP] = {"SKIP", YELLOW},
+    [ERR]  = {"ERR",  RED   },
+};
+
+static void hprint(const struct invar_specification *spec, char **patterns) {
+
+  printf("Verifying '%s%s%s' specification with seed 0x%016" PRIx64,
+         strcolor(BOLD), spec->name, strcolor(RESET), spec->cfg.seed);
+
+  if (patterns) {
+    printf(" (patterns: ");
+    char **pattern;
+    for (pattern = patterns; *(pattern + 1); pattern++)
+      printf("%s, ", *pattern);
+    printf("%s)", *pattern);
+  }
+
+  printf("\n");
+}
+
+static void rprint(const struct invar_property *prop, struct result *r,
+                   struct stats *s, bool flaky) {
+
+  printf("  %s%-4s%s %s%s%s", strcolor(result_str[r->v].c),
+         result_str[r->v].str, strcolor(RESET), strcolor(BOLD), prop->name,
+         strcolor(RESET));
+
+  if (r->v == SKIP) printf(" -- gave up after %d discards", s->skipped);
+  if (flaky) printf(" (%sflaky%s)", strcolor(YELLOW), strcolor(RESET));
+
+  printf("\n");
+
+  if (r->v == OK || r->v == SKIP) return;
+
+  printf("       seed:    0x%016" PRIx64, prop->cfg.seed);
+
+  if (r->v == FAIL) printf(", iteration %d", s->iter);
+
+  printf("\n");
+
+  if (r->e == SIGNALED)
+    printf("     %s!%s signal:  %s\n", strcolor(RED), strcolor(RESET),
+           strsignal(r->code));
+  else if (r->e == EXITED)
+    printf("     %s!%s exited:  predicate exited early with code %d\n",
+           strcolor(YELLOW), strcolor(RESET), r->code);
+  else if (r->v == ERR)
+    printf("     %s!%s err:     child exited abnormally after the predicate "
+           "returned; see stderr\n",
+           strcolor(RED), strcolor(RESET));
+}
+
+static void sumprint(int ac[ERR + 1]) {
+  int passed  = ac[OK];
+  int failed  = ac[FAIL];
+  int skipped = ac[SKIP];
+  int errors  = ac[ERR];
+
+  printf("\n"
+         "  %s**** summary%s\n"
+         "       passed:  %d\n"
+         "       failed:  %d\n"
+         "       skipped: %d\n",
+         strcolor(BOLD), strcolor(RESET), passed, failed, skipped);
+
+  if (errors)
+    printf("     %s!%s errors:  %d\n", strcolor(RED), strcolor(RESET), errors);
+
+  printf("       total:   %d\n", passed + failed + skipped + errors);
+}
+
+/*
+ * configuration
+ */
+
+static struct invar_config overlay(struct invar_config base,
+                                   struct invar_config top) {
+#define X(type, name) \
+  if (!top.name) top.name = base.name;
+  INVAR_CONFIG_FIELDS(X)
+#undef X
+  return top;
+}
+
+/* Resolve the effective configuration, maintaining configuration
+ * precedence. */
+static struct invar_config cfgresolve(const struct invar_property *p,
+                                      const struct invar_config    env,
+                                      const struct invar_config    inherited) {
+
+  // We overlay all three configurations based on precedence.
+  struct invar_config cfg = overlay(inherited, overlay(p->cfg, env));
+
+  // We prioritize a pinned seed in the property config, defaulting to our
+  // inherited seed hashed with the property name.
+  cfg.seed = p->cfg.seed ? p->cfg.seed : inherited.seed ^ hash(p->name);
+
+  return cfg;
+}
+
+static bool cfgvalid(struct invar_config c) {
+  return c.trials > 0 && c.capacity > 0;
+}
+
+/*
+ * selection
+ */
+
+struct selection {
+  char **patterns;
+  bool   once;
+  int    iteration;
+};
+
+/* Match by globbing the property names. */
+static bool match(const char *pattern, const char *name) {
+  return !fnmatch(pattern, name, 0);
+}
+
+/* Ensure each pattern in a selector has atleast one match. */
+static const char *unmatched(const struct invar_specification *spec,
+                             struct selection                  sel) {
+  if (!sel.patterns) return NULL;
+
+  for (char **pattern = sel.patterns; *pattern; pattern++) {
+    const struct invar_property *p;
+    for (p = spec->props; p->predicate; p++)
+      if (match(*pattern, p->name)) break;
+
+    if (!p->predicate) return *pattern;
+  }
+
+  return NULL;
+}
+
+/* Construct a property array based on the patterns in the selector. If there
+ * are no patterns, we return all properties. */
+static int map(const struct invar_property *props, struct invar_property *out,
+               struct selection sel) {
+  int i = 0;
+
+  for (const struct invar_property *p = props; p->predicate; p++) {
+    if (!sel.patterns) {
+      out[i++] = *p;
+      continue;
+    }
+
+    for (char **pattern = sel.patterns; *pattern; pattern++)
+      if (match(*pattern, p->name)) {
+        out[i++] = *p;
+        break;
+      }
+  }
+
+  out[i] = (struct invar_property){0};
+
+  return i;
+}
+
+struct plan {
+  struct invar_specification spec;
+  int                        first;
+  int                        count;
+};
+
+/* Compute the manifest for the run. The manifest is the effective configuration
+ * of the specification and every selected property, along with the first
+ * iteration if applicable. `selection` array must be initialized to n + 1, with
+ * n being the amount of properties in the specification. */
+static struct plan plan(const struct invar_specification *spec,
+                        struct invar_config env, struct selection selector,
+                        struct invar_property *selection) {
+  // Construct a specification only consisting of selected properties.
+  int selected = map(spec->props, selection, selector);
+
+  // If we have the once flag, we must set the seed of the sole property we
+  // selected so that this seed takes priority.
+  if (selector.once && env.seed) selection[0].cfg.seed = env.seed;
+
+  // Calculate effective config based on the following precedence:
+  //
+  //    env -> prop -> spec -> defaults
+  //
+  // Seeds are decided at the property level.
+  const struct invar_config defaults = {
+      .seed     = getseed(),
+      .trials   = PROP_DEFAULT_TRIALS,
+      .replays  = PROP_DEFAULT_REPLAYS,
+      .capacity = TAPE_DEFAULT_CAP,
+  };
+
+  const struct invar_specification effective = {
+      .name  = spec->name,
+      .props = selection,
+      .cfg   = overlay(defaults, overlay(spec->cfg, env)),
+  };
+
+  for (int i = 0; i < selected; i++) {
+    selection[i].cfg = cfgresolve(&selection[i], env, effective.cfg);
+
+    if (!cfgvalid(selection[i].cfg))
+      die("configuration for %s is not valid", selection[i].name);
+  }
+
+  int first = 0;
+  if (selector.iteration >= 0) {
+    first = selector.iteration;
+
+    // We only have an iteration in our selector when the `--once` flag is set,
+    // and `invar_entry` rejects any pattern that matches more than one property
+    // when the `--once` flag is set. Thus, it is safe to set the 0th property
+    // like so, since if the invariant is violated we will not be proceeding
+    // with the trials.
+    selection[0].cfg.trials = 1;
+  }
+
+  return (struct plan){
+      .spec  = effective,
+      .first = first,
+      .count = selected,
+  };
+}
+
+/*
  * verification
  */
 
@@ -851,12 +964,6 @@ static enum verdict check(const struct invar_property *prop, int first) {
   return base.v;
 }
 
-struct plan {
-  struct invar_specification spec;
-  int                        first;
-  int                        count;
-};
-
 /* Verify a specification. */
 static int verify(const struct plan *manifest, const struct selection *sel) {
 
@@ -870,13 +977,13 @@ static int verify(const struct plan *manifest, const struct selection *sel) {
   //        3 - ERR
   int ac[ERR + 1] = {0};
 
-  hprint(spec, sel);
+  if (!sel->once) hprint(spec, sel->patterns);
 
   for (const struct invar_property *prop = spec->props; prop->predicate != NULL;
        prop++)
     ac[check(prop, manifest->first)]++;
 
-  sumprint(ac, sel);
+  if (!sel->once) sumprint(ac);
 
   return ac[FAIL] || ac[SKIP] || ac[ERR];
 }
@@ -1037,108 +1144,9 @@ static void parse(int argc, char *argv[], struct invar_config *env,
   sel->patterns = optind < argc ? &argv[optind] : NULL;
 }
 
-/* Match by globbing the property names. */
-static bool match(const char *pattern, const char *name) {
-  return !fnmatch(pattern, name, 0);
-}
-
-/* Ensure each pattern in a selector has atleast one match. */
-static const char *unmatched(const struct invar_specification *spec,
-                             struct selection                  sel) {
-  if (!sel.patterns) return NULL;
-
-  for (char **pattern = sel.patterns; *pattern; pattern++) {
-    const struct invar_property *p;
-    for (p = spec->props; p->predicate; p++)
-      if (match(*pattern, p->name)) break;
-
-    if (!p->predicate) return *pattern;
-  }
-
-  return NULL;
-}
-
-/* Construct a property array based on the patterns in the selector. If there
- * are no patterns, we return all properties. */
-static int map(const struct invar_property *props, struct invar_property *out,
-               struct selection sel) {
-  int i = 0;
-
-  for (const struct invar_property *p = props; p->predicate; p++) {
-    if (!sel.patterns) {
-      out[i++] = *p;
-      continue;
-    }
-
-    for (char **pattern = sel.patterns; *pattern; pattern++)
-      if (match(*pattern, p->name)) {
-        out[i++] = *p;
-        break;
-      }
-  }
-
-  out[i] = (struct invar_property){0};
-
-  return i;
-}
-
-/* Compute the manifest for the run. The manifest is the effective configuration
- * of the specification and every selected property, along with the first
- * iteration if applicable. `selection` array must be initialized to n + 1, with
- * n being the amount of properties in the specification. */
-static struct plan plan(const struct invar_specification *spec,
-                        struct invar_config env, struct selection selector,
-                        struct invar_property *selection) {
-  // Construct a specification only consisting of selected properties.
-  int selected = map(spec->props, selection, selector);
-
-  // If we have the once flag, we must set the seed of the sole property we
-  // selected so that this seed takes priority.
-  if (selector.once && env.seed) selection[0].cfg.seed = env.seed;
-
-  // Calculate effective config based on the following precedence:
-  //
-  //    env -> prop -> spec -> defaults
-  //
-  // Seeds are decided at the property level.
-  const struct invar_config defaults = {
-      .seed     = getseed(),
-      .trials   = PROP_DEFAULT_TRIALS,
-      .replays  = PROP_DEFAULT_REPLAYS,
-      .capacity = TAPE_DEFAULT_CAP,
-  };
-
-  const struct invar_specification effective = {
-      .name  = spec->name,
-      .props = selection,
-      .cfg   = overlay(defaults, overlay(spec->cfg, env)),
-  };
-
-  for (int i = 0; i < selected; i++) {
-    selection[i].cfg = cfgresolve(&selection[i], env, effective.cfg);
-
-    if (!cfgvalid(selection[i].cfg))
-      die("configuration for %s is not valid", selection[i].name);
-  }
-
-  int first = 0;
-  if (selector.iteration >= 0) {
-    first = selector.iteration;
-
-    // We only have an iteration in our selector when the `--once` flag is set,
-    // and `invar_entry` rejects any pattern that matches more than one property
-    // when the `--once` flag is set. Thus, it is safe to set the 0th property
-    // like so, since if the invariant is violated we will not be proceeding
-    // with the trials.
-    selection[0].cfg.trials = 1;
-  }
-
-  return (struct plan){
-      .spec  = effective,
-      .first = first,
-      .count = selected,
-  };
-}
+/*
+ * entry
+ */
 
 /* Ensure each specification has a name and at minimum one property, and that
  * each property has a name, and each property name within a specification is
