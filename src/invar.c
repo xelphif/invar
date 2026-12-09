@@ -938,11 +938,11 @@ static bool match(const char *pattern, const char *name, bool once) {
 
 /* Ensure each pattern in a selector has atleast one match. */
 static const char *unmatched(const struct invar_specification *spec,
-                             struct selection                  s) {
-  for (char **pattern = s.patterns; *pattern; pattern++) {
+                             struct selection                  sel) {
+  for (char **pattern = sel.patterns; *pattern; pattern++) {
     const struct invar_property *p;
     for (p = spec->props; p->predicate; p++)
-      if (match(*pattern, p->name, s.once)) break;
+      if (match(*pattern, p->name, sel.once)) break;
 
     if (!p->predicate) return *pattern;
   }
@@ -954,20 +954,20 @@ static const char *unmatched(const struct invar_specification *spec,
  * (which should be an invariant hence the panic) and we return false if we find
  * a duplicate with the once flag enabled. */
 static bool map(const struct invar_property *props, struct invar_property *out,
-                struct selection s) {
-  if (!s.patterns || !s.patterns[0])
+                struct selection sel) {
+  if (!sel.patterns || !sel.patterns[0])
     die("constructing selection with no patterns");
 
   size_t i = 0;
 
   for (const struct invar_property *p = props; p->predicate; p++)
-    for (char **pattern = s.patterns; *pattern; pattern++)
-      if (match(*pattern, p->name, s.once)) {
+    for (char **pattern = sel.patterns; *pattern; pattern++)
+      if (match(*pattern, p->name, sel.once)) {
         out[i++] = *p;
         break;
       }
 
-  if (s.once && i > 1) return false;
+  if (sel.once && i > 1) return false;
 
   out[i] = (struct invar_property){0};
 
@@ -986,8 +986,8 @@ int invar_entry(const struct invar_specification *spec, int argc,
   else
     color = isatty(STDOUT_FILENO);
 
-  struct invar_config env      = {0};
-  struct selection    selector = {0};
+  struct invar_config env = {0};
+  struct selection    sel = {0};
 
   int           opt;
   struct option long_options[] = {
@@ -1003,7 +1003,7 @@ int invar_entry(const struct invar_specification *spec, int argc,
   while ((opt = getopt_long(argc, argv, "hs:i:r:", long_options, NULL)) != -1) {
     switch (opt) {
     case OPT_ONCE:
-      selector.once = true;
+      sel.once = true;
       break;
 
     case OPT_NOFORK:
@@ -1042,16 +1042,16 @@ int invar_entry(const struct invar_specification *spec, int argc,
     }
   }
 
-  if (selector.once && argc - optind != 1)
+  if (sel.once && argc - optind != 1)
     usage(stderr, argv[0], 2, "--once takes exactly one property name");
 
   // If we don't have any patterns, we verify the entire specification.
   if (optind == argc) return verify(spec, env);
 
-  selector.patterns = &argv[optind];
+  sel.patterns = &argv[optind];
 
   // Check if any patterns do not match any property names and error out.
-  const char *unseen = unmatched(spec, selector);
+  const char *unseen = unmatched(spec, sel);
   if (unseen)
     usage(stderr, argv[0], 2, "no properties match pattern %s", unseen);
 
@@ -1062,12 +1062,12 @@ int invar_entry(const struct invar_specification *spec, int argc,
   struct invar_property selection[size + 1] = {};
 
   // Construct a specification only consisting of selected properties.
-  if (!map(spec->props, selection, selector))
-    die("duplicate property name in specification: %s", selector.patterns[0]);
+  if (!map(spec->props, selection, sel))
+    die("duplicate property name in specification: %s", sel.patterns[0]);
 
   // If we have the once flag, we must set the seed of the sole property we
   // selected so that this seed takes priority.
-  if (selector.once && env.seed) selection[0].cfg.seed = env.seed;
+  if (sel.once && env.seed) selection[0].cfg.seed = env.seed;
 
   spec = &(const struct invar_specification){
       .name  = spec->name,
