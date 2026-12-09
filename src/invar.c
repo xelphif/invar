@@ -507,7 +507,7 @@ struct trial {
   struct result *r;
   struct stats  *s;
 
-  int iteration;
+  int first;
 
   const struct invar_property *prop;
 
@@ -604,19 +604,12 @@ static enum verdict step(struct trial *tr, int i) {
 }
 
 /* Run predicate based on seed and iterations, returning on first failure for
- * potential shrinking. If a specific iteration was selected, run only that
- * trial. */
+ * potential shrinking. */
 static enum verdict run(struct trial *tr) {
   const struct invar_property *prop = tr->prop;
   struct stats                *s    = tr->s;
 
-  if (tr->iteration > -1) {
-    enum verdict v = step(tr, tr->iteration);
-    if (v == SKIP) s->skipped = 1;
-    return v;
-  }
-
-  for (int i = 0, passed = 0; passed < prop->cfg.trials; i++) {
+  for (int i = tr->first, passed = 0; passed < prop->cfg.trials; i++) {
     enum verdict v = step(tr, i);
 
     // If we discard too many trials, we give up on the property.
@@ -812,7 +805,7 @@ static void shrink(struct trial *tr, struct result base) {
  */
 
 /* Check a property and return a verdict. */
-static enum verdict check(const struct invar_property *prop, int iteration) {
+static enum verdict check(const struct invar_property *prop, int first) {
 
   struct shared *shm = shminit(prop->cfg.capacity);
 
@@ -822,7 +815,7 @@ static enum verdict check(const struct invar_property *prop, int iteration) {
       .s    = &shm->s,
       .t    = shmtape(shm),
 
-      .iteration = iteration,
+      .first = first,
   };
 
   tinit(tr.t, prop->cfg.capacity);
@@ -849,7 +842,7 @@ static enum verdict check(const struct invar_property *prop, int iteration) {
 
 /* Verify a specification. */
 static int verify(const struct invar_specification *spec,
-                  const struct selection           *sel) {
+                  const struct selection *sel, int first) {
 
   // Stats accumulator.
   //    Indexes:
@@ -863,7 +856,7 @@ static int verify(const struct invar_specification *spec,
 
   for (const struct invar_property *prop = spec->props; prop->predicate != NULL;
        prop++)
-    ac[check(prop, sel->iteration)]++;
+    ac[check(prop, first)]++;
 
   sumprint(ac, sel);
 
@@ -1146,5 +1139,15 @@ int invar_entry(const struct invar_specification *spec, int argc,
       die("configuration for %s is not valid", selection[i].name);
   }
 
-  return verify(manifest, &sel);
+  int first = 0;
+  if (sel.iteration >= 0) {
+    first = sel.iteration;
+
+    // We only have an iteration in our selector when the `--once` flag is set,
+    // and it is only valid when a property matches exactly. Thus, we can index
+    // 0, since it should be the only property in the selection.
+    selection[0].cfg.trials = 1;
+  }
+
+  return verify(manifest, &sel, first);
 }
