@@ -369,11 +369,11 @@ static struct result_str result_str[] = {
 };
 
 static void hprint(const struct invar_specification *spec,
-                   const struct selection *sel, uint64_t seed) {
+                   const struct selection           *sel) {
   if (sel->once) return;
 
   printf("Verifying '%s%s%s' specification with seed 0x%016" PRIx64,
-         strcolor(BOLD), spec->name, strcolor(RESET), seed);
+         strcolor(BOLD), spec->name, strcolor(RESET), spec->cfg.seed);
 
   if (sel->patterns) {
     printf(" (patterns: ");
@@ -840,9 +840,15 @@ static enum verdict check(const struct invar_property *prop, int first) {
   return base.v;
 }
 
+struct plan {
+  struct invar_specification spec;
+  int                        first;
+};
+
 /* Verify a specification. */
-static int verify(const struct invar_specification *spec,
-                  const struct selection *sel, int first) {
+static int verify(const struct plan *manifest, const struct selection *sel) {
+
+  const struct invar_specification *spec = &manifest->spec;
 
   // Stats accumulator.
   //    Indexes:
@@ -852,11 +858,11 @@ static int verify(const struct invar_specification *spec,
   //        3 - ERR
   int ac[ERR + 1] = {0};
 
-  hprint(spec, sel, spec->cfg.seed);
+  hprint(spec, sel);
 
   for (const struct invar_property *prop = spec->props; prop->predicate != NULL;
        prop++)
-    ac[check(prop, first)]++;
+    ac[check(prop, manifest->first)]++;
 
   sumprint(ac, sel);
 
@@ -1070,6 +1076,61 @@ static int map(const struct invar_property *props, struct invar_property *out,
   return i;
 }
 
+/* Compute the manifest for the run. The manifest is the effective configuration
+ * of the specification and every selected property, along with the first
+ * iteration if applicable. `selection` array must be initialized to n + 1, with
+ * n being the amount of properties in the specification. */
+static struct plan plan(const struct invar_specification *spec,
+                        struct invar_config env, struct selection selector,
+                        struct invar_property *selection) {
+  // Construct a specification only consisting of selected properties.
+  int selected = map(spec->props, selection, selector);
+
+  // If we have the once flag, we must set the seed of the sole property we
+  // selected so that this seed takes priority.
+  if (selector.once && env.seed) selection[0].cfg.seed = env.seed;
+
+  // Calculate effective config based on the following precedence:
+  //
+  //    env -> prop -> spec -> defaults
+  //
+  // Seeds are decided at the property level.
+  const struct invar_config defaults = {
+      .seed     = getseed(),
+      .trials   = PROP_DEFAULT_TRIALS,
+      .replays  = PROP_DEFAULT_REPLAYS,
+      .capacity = TAPE_DEFAULT_CAP,
+  };
+
+  const struct invar_specification effective = {
+      .name  = spec->name,
+      .props = selection,
+      .cfg   = overlay(defaults, overlay(spec->cfg, env)),
+  };
+
+  for (int i = 0; i < selected; i++) {
+    selection[i].cfg = cfgresolve(&selection[i], env, effective.cfg);
+
+    if (!cfgvalid(selection[i].cfg))
+      die("configuration for %s is not valid", selection[i].name);
+  }
+
+  int first = 0;
+  if (selector.iteration >= 0) {
+    first = selector.iteration;
+
+    // We only have an iteration in our selector when the `--once` flag is set,
+    // and it is only valid when a property matches exactly. Thus, we can index
+    // 0, since it should be the only property in the selection.
+    selection[0].cfg.trials = 1;
+  }
+
+  return (struct plan){
+      .spec  = effective,
+      .first = first,
+  };
+}
+
 /* Ensure each specification has a name and at minimum one property, and that
  * each property has a name, and each property name within a specification is
  * unique. Return property count. */
@@ -1104,59 +1165,18 @@ int invar_entry(const struct invar_specification *spec, int argc,
     color = isatty(STDOUT_FILENO);
 
   struct invar_config env;
-  struct selection    sel;
+  struct selection    selector;
 
-  parse(argc, argv, &env, &sel);
+  parse(argc, argv, &env, &selector);
 
   // Check if any patterns do not match any property names and error out.
-  const char *unseen = unmatched(spec, sel);
+  const char *unseen = unmatched(spec, selector);
   if (unseen)
     usage(stderr, argv[0], 2, "no properties match pattern %s", unseen);
 
   struct invar_property selection[size + 1] = {};
 
-  // Construct a specification only consisting of selected properties.
-  int selected = map(spec->props, selection, sel);
+  const struct plan manifest = plan(spec, env, selector, selection);
 
-  // If we have the once flag, we must set the seed of the sole property we
-  // selected so that this seed takes priority.
-  if (sel.once && env.seed) selection[0].cfg.seed = env.seed;
-
-  // Calculate effective config based on the following precedence:
-  //
-  //    env -> prop -> spec -> defaults
-  //
-  // Seeds are decided at the property level.
-  const struct invar_config defaults = {
-      .seed     = getseed(),
-      .trials   = PROP_DEFAULT_TRIALS,
-      .replays  = PROP_DEFAULT_REPLAYS,
-      .capacity = TAPE_DEFAULT_CAP,
-  };
-
-  const struct invar_specification *manifest =
-      &(const struct invar_specification){
-          .name  = spec->name,
-          .props = selection,
-          .cfg   = overlay(defaults, overlay(spec->cfg, env)),
-      };
-
-  for (int i = 0; i < selected; i++) {
-    selection[i].cfg = cfgresolve(&selection[i], env, manifest->cfg);
-
-    if (!cfgvalid(selection[i].cfg))
-      die("configuration for %s is not valid", selection[i].name);
-  }
-
-  int first = 0;
-  if (sel.iteration >= 0) {
-    first = sel.iteration;
-
-    // We only have an iteration in our selector when the `--once` flag is set,
-    // and it is only valid when a property matches exactly. Thus, we can index
-    // 0, since it should be the only property in the selection.
-    selection[0].cfg.trials = 1;
-  }
-
-  return verify(manifest, &sel, first);
+  return verify(&manifest, &selector);
 }
