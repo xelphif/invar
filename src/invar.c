@@ -1031,11 +1031,27 @@ static bool map(const struct invar_property *props, struct invar_property *out,
   return true;
 }
 
+/* Ensure each specification has a name and at minimum one property, and that
+ * each property has a name, and each property name within a specification is
+ * unique. */
+static void validate(const struct invar_specification *spec) {
+
+  if (!spec->name || !spec->props || !spec->props[0].predicate)
+    die("specification needs a name and atleast one property");
+
+  for (const struct invar_property *p = spec->props; p->predicate; p++)
+    if (!p->name) die("property %td has no name", p - spec->props);
+
+  for (const struct invar_property *p = spec->props; p->predicate; p++)
+    for (const struct invar_property *q = p + 1; q->predicate; q++)
+      if (!strcmp(p->name, q->name))
+        die("duplicate name in specification: %s", p->name);
+}
+
 int invar_entry(const struct invar_specification *spec, int argc,
                 char *argv[]) {
 
-  if (!spec->name || !spec->props || !spec->props[0].predicate)
-    die("no name or properties in specification");
+  validate(spec);
 
   const char *colorenv = getenv("NO_COLOR");
   if (colorenv && colorenv[0] != '\0')
