@@ -69,7 +69,7 @@ static uint64_t hash(const char *str) {
  * prng
  */
 
-/* Get a random number from /dev/urandom. Fallback to unix time if the
+/* Get a random number from getentropy. Fallback to unix time if the
  * getentropy call fails. */
 static uint64_t getseed(void) {
   uint64_t r = 0;
@@ -185,7 +185,7 @@ static int tcmp(const struct tape *a, const struct tape *b) {
 }
 
 /* Derive entropy using the word's index in the tape and the seed. */
-static uint64_t tentropy(struct tape *t) { return mix(t->seed, t->off); }
+static uint64_t tentropy(const struct tape *t) { return mix(t->seed, t->off); }
 
 /* Draw a 64 bit word in [0, n] from the choice sequence tape. `w` is the word
  * to record, which is typically bounded or mapped by a caller.
@@ -269,7 +269,7 @@ void invar_defer(struct invar_context *ctx, void (*fn)(void *), void *ptr) {
 }
 
 /*
- * entropy sourcing
+ * predicate api
  */
 static uint64_t bound(uint64_t raw, uint64_t n) {
   return n == UINT64_MAX ? raw : raw % (n + 1);
@@ -367,8 +367,8 @@ struct shared {
   struct stats  s;
 };
 
-/* Byte offset of the tape in the shared region: the result's size rounded up
- * to the tape's alignment. */
+/* Byte offset of the tape in the shared region: the shared struct's size
+ * rounded up to the tape's alignment. */
 constexpr size_t TAPE_OFFSET =
     (sizeof(struct shared) + alignof(struct tape) - 1) / alignof(struct tape) *
     alignof(struct tape);
@@ -377,7 +377,7 @@ static void *shmtape(void *shm) { return ((char *)shm + TAPE_OFFSET); }
 
 static size_t shmsize(size_t capacity) { return TAPE_OFFSET + tsize(capacity); }
 
-/* Initialize shared memory region and align pointers properly */
+/* Initialize shared memory region. */
 static void *shminit(size_t capacity) {
 
   // Map shared memory.
@@ -580,7 +580,7 @@ static bool accept(struct trial *tr, struct tape *interesting,
 }
 
 /* Attempt to delete chunks of [8, 7, ..., 1] word(s), keeping the
- * smallest failing tape in a local minima. */
+ * smallest failing tape at a local minimum. */
 static bool delete(struct trial *tr, struct tape *interesting,
                    struct result base) {
   size_t len = interesting->len;
@@ -613,7 +613,7 @@ static bool zero(struct trial *tr, struct tape *interesting,
 }
 
 /* Attempt to reduce words via a binary search which finds the smallest
- * failing word in a local minima. */
+ * failing word at a local minimum. */
 static bool reduce(struct trial *tr, struct tape *interesting,
                    struct result base) {
 
@@ -721,8 +721,8 @@ static void hprint(const struct invar_specification *spec, char **patterns) {
   printf("\n");
 }
 
-static void rprint(const struct invar_property *prop, struct result *r,
-                   struct stats *s, bool flaky) {
+static void rprint(const struct invar_property *prop, const struct result *r,
+                   const struct stats *s, bool flaky) {
 
   printf("  %s%-4s%s %s%s%s", strcolor(result_str[r->v].c),
          result_str[r->v].str, strcolor(RESET), strcolor(BOLD), prop->name,
@@ -820,7 +820,7 @@ static bool match(const char *pattern, const char *name) {
   return !fnmatch(pattern, name, 0);
 }
 
-/* Ensure each pattern in a selector has atleast one match. */
+/* Ensure each pattern in a selector has at least one match. */
 static const char *unmatched(const struct invar_specification *spec,
                              struct selection                  sel) {
   if (!sel.patterns) return NULL;
@@ -969,12 +969,6 @@ static int verify(const struct plan *manifest, const struct selection *sel) {
 
   const struct invar_specification *spec = &manifest->spec;
 
-  // Stats accumulator.
-  //    Indexes:
-  //        0 - FAIL
-  //        1 - OK
-  //        2 - SKIP
-  //        3 - ERR
   int ac[ERR + 1] = {0};
 
   if (!sel->once) hprint(spec, sel->patterns);
@@ -1121,7 +1115,7 @@ static void parse(int argc, char *argv[], struct invar_config *env,
 
     case 'r':
       int64_t x = 0;
-      if (!iparse(optarg, &x, INT_MIN, INT_MAX, 10) || x == 0)
+      if (!iparse(optarg, &x, INT_MIN, INT_MAX, 10) || x < 1)
         usage(stderr, argv[0], 2, "invalid replay count: %s", optarg);
       else
         env->replays = x;
@@ -1155,7 +1149,7 @@ static size_t validate(const struct invar_specification *spec) {
   size_t len = 0;
 
   if (!spec->name || !spec->props || !spec->props[0].predicate)
-    die("specification needs a name and atleast one property");
+    die("specification needs a name and at least one property");
 
   for (const struct invar_property *p = spec->props; p->predicate; p++) {
     if (!p->name) die("property %td has no name", p - spec->props);
