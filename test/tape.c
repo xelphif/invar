@@ -369,7 +369,7 @@ UNIT_TEST(tape_shortlex_eq) {
   tape_load_array(a, vals, vsize);
   tape_load_array(b, vals, vsize);
 
-  UNIT_CHECK(!shortlexcmp(a, b));
+  UNIT_CHECK(!tcmp(a, b));
 
   return true;
 }
@@ -379,7 +379,7 @@ UNIT_TEST(tape_shortlex_eq_empty) {
   struct tape *a     = tapes->a;
   struct tape *b     = tapes->b;
 
-  UNIT_CHECK(!shortlexcmp(a, b));
+  UNIT_CHECK(!tcmp(a, b));
 
   return true;
 }
@@ -395,8 +395,8 @@ UNIT_TEST(tape_shortlex_length) {
   tape_load_array(a, A, 2);
   tape_load_array(b, B, 1);
 
-  UNIT_CHECK(shortlexcmp(a, b) > 0);
-  UNIT_CHECK(shortlexcmp(b, a) < 0);
+  UNIT_CHECK(tcmp(a, b) > 0);
+  UNIT_CHECK(tcmp(b, a) < 0);
 
   return true;
 }
@@ -412,8 +412,8 @@ UNIT_TEST(tape_shortlex_diff) {
   tape_load_array(a, A, 3);
   tape_load_array(b, B, 3);
 
-  UNIT_CHECK(shortlexcmp(a, b) > 0);
-  UNIT_CHECK(shortlexcmp(b, a) < 0);
+  UNIT_CHECK(tcmp(a, b) > 0);
+  UNIT_CHECK(tcmp(b, a) < 0);
 
   return true;
 }
@@ -429,8 +429,8 @@ UNIT_TEST(tape_shortlex_diff_last) {
   tape_load_array(a, A, 3);
   tape_load_array(b, B, 3);
 
-  UNIT_CHECK(shortlexcmp(a, b) > 0);
-  UNIT_CHECK(shortlexcmp(b, a) < 0);
+  UNIT_CHECK(tcmp(a, b) > 0);
+  UNIT_CHECK(tcmp(b, a) < 0);
 
   return true;
 }

@@ -93,12 +93,17 @@ static uint64_t mix(uint64_t seed, uint64_t index) {
  * choice sequence
  */
 struct tape {
-  size_t   off;     /* read cursor, next word to read/write */
-  size_t   len;     /* words recorded, off <= len <= cap */
-  size_t   cap;     /* capacity in words */
-  bool     overrun; /* tape exceeded flag */
-  bool     replay;  /* replay flag */
-  uint64_t seed;    /* seed for the current generation run */
+  /* The following must hold:
+   *    During generation => off == len <= cap
+   *    During replay     => off <= len <= cap */
+  size_t off; /* read cursor, next word to read/write */
+  size_t len; /* words recorded */
+  size_t cap; /* capacity in words */
+
+  bool overrun; /* tape exceeded flag */
+  bool replay;  /* replay flag */
+
+  uint64_t seed; /* seed for the current generation run */
   uint64_t w[];
 };
 
@@ -148,18 +153,52 @@ static void tload(struct tape *t, const uint64_t w[], size_t len) {
   trewind(t);
 }
 
+/* Set `n` words to `w` starting from `i`. Build tape from `src` into `t`. */
+static void tfill(struct tape *t, const struct tape *src, size_t i, uint64_t w,
+                  size_t n) {
+  tload(t, src->w, src->len);
+
+  for (size_t j = i; j < i + n && j < t->len; j++)
+    t->w[j] = w;
+}
+
+/* Remove `n` elements starting at `i`. Build tape from `src` in `t`. */
+static void tcut(struct tape *t, const struct tape *src, size_t i, size_t n) {
+  tload(t, src->w, src->len);
+
+  if (i > src->len) return;
+
+  n = n > t->len - i ? t->len - i : n;
+
+  memmove(t->w + i, t->w + i + n, (t->len - i - n) * sizeof(uint64_t));
+  t->len -= n;
+}
+
+/* Compare tapes in shortlex order. */
+static int tcmp(const struct tape *a, const struct tape *b) {
+  if (a->len != b->len) return a->len > b->len ? 1 : -1;
+
+  for (size_t i = 0; i < a->len; i++)
+    if (a->w[i] != b->w[i]) return a->w[i] > b->w[i] ? 1 : -1;
+
+  return 0;
+}
+
 /* Derive entropy using the word's index in the tape and the seed. */
 static uint64_t tentropy(struct tape *t) { return mix(t->seed, t->off); }
 
-/* Draw a 64 bit word in [0, n] from the choice sequence tape.
- * During generation, we write the value to the tape. During replay, we read the
- * already derived indexes until we reach the length of the tape. We also clamp
- * values based on their respective type where the bound is provided by `n`, in
- * the event of a word with a larger value than what the type can represent is
- * moved into place. Once we are past the end of the replay, or at the end of
- * the tape during generation, set the overrun flag and return 0. `w` is
- * provided by the caller as a choice rather than a raw value like the one
- * provided by entropy. */
+/* Draw a 64 bit word in [0, n] from the choice sequence tape. `w` is the word
+ * to record, which is typically bounded or mapped by a caller.
+ *
+ * During generation, we write the value to the tape, ensuring that length and
+ * offset are equal.
+ *
+ * During replay, off <= len. Values are read pregenerated from the tape, and
+ * each draw clamps the word in the tape to that draw's bound.
+ *
+ * If we arrive at our tape's capacity during generation, or our offset equals
+ * our tape's length during replay, then we are in an overrun and our tape has
+ * "run out". Once this is the case, we return 0 indefinitely. */
 static uint64_t tchoose(struct tape *t, uint64_t w, uint64_t n) {
   if (t->off < t->len) {
     if (t->w[t->off] > n) t->w[t->off] = n;
@@ -673,23 +712,14 @@ static bool isflaky(struct trial *tr, struct result base) {
  * shrinking
  */
 
-static int shortlexcmp(struct tape *a, struct tape *b) {
-  if (a->len != b->len) return a->len > b->len ? 1 : -1;
-
-  for (size_t i = 0; i < a->len; i++)
-    if (a->w[i] != b->w[i]) return a->w[i] > b->w[i] ? 1 : -1;
-
-  return 0;
-}
-
-/* Loads candidate into shared memory and replays. Accept a candidate if the
+/* Evaluates candidate in shared memory. Accept a candidate if the
  * outcome matches. If accepted, copy the list in shared memory to our
  * interesting buffer, since replay mode clamps all values. */
 static bool accept(struct trial *tr, struct tape *interesting,
                    struct result base) {
   struct tape *t = tr->t;
 
-  if (shortlexcmp(t, interesting) >= 0) return false;
+  if (tcmp(t, interesting) >= 0) return false;
 
   bool accepted;
   if ((accepted = resultcmp(base, execute(replay, tr))))
@@ -699,37 +729,7 @@ static bool accept(struct trial *tr, struct tape *interesting,
   return accepted;
 }
 
-/* Set `n` words to `w` starting from `i`, then test if it is accepted. */
-static bool fill(struct trial *tr, struct tape *interesting, struct result base,
-                 size_t i, uint64_t w, size_t n) {
-  struct tape *t = tr->t;
-
-  tload(t, interesting->w, interesting->len);
-
-  for (size_t j = i; j < i + n && j < t->len; j++) {
-    t->w[j] = w;
-  }
-
-  return accept(tr, interesting, base);
-}
-
-/* Remove `n` elements starting at `i`, then test if the candidate
- * is accepted. */
-static bool cut(struct trial *tr, struct tape *interesting, struct result base,
-                size_t i, size_t n) {
-  struct tape *t = tr->t;
-
-  tload(t, interesting->w, interesting->len);
-
-  n = n > t->len - i ? t->len - i : n;
-
-  memmove(t->w + i, t->w + i + n, (t->len - i - n) * sizeof(uint64_t));
-  t->len -= n;
-
-  return accept(tr, interesting, base);
-}
-
-/* Attempt to delete chunks of 8, 4, 2, and 1 word(s), keeping the
+/* Attempt to delete chunks of [8, 7, ..., 1] word(s), keeping the
  * smallest failing tape in a local minima. */
 static bool delete(struct trial *tr, struct tape *interesting,
                    struct result base) {
@@ -739,21 +739,23 @@ static bool delete(struct trial *tr, struct tape *interesting,
   // were slid into the ith index after a successful cut.
   for (size_t block = 8; block > 0; block--) {
     for (size_t i = 0; i < interesting->len;) {
-      if (!cut(tr, interesting, base, i, block)) i++;
+      tcut(tr->t, interesting, i, block);
+      if (!accept(tr, interesting, base)) i++;
     }
   }
 
   return len > interesting->len;
 }
 
-/* Attempt to zero chunks of 8, 4, 2, and 1 word(s). */
+/* Attempt to zero chunks of [8, 7, ...,  1] word(s). */
 static bool zero(struct trial *tr, struct tape *interesting,
                  struct result base) {
   bool zeroed = false;
 
   for (size_t block = 8; block > 0; block--) {
     for (size_t i = 0; i < interesting->len; i++) {
-      zeroed |= fill(tr, interesting, base, i, 0, block);
+      tfill(tr->t, interesting, i, 0, block);
+      zeroed |= accept(tr, interesting, base);
     }
   }
 
@@ -779,7 +781,8 @@ static bool reduce(struct trial *tr, struct tape *interesting,
     while (lo < hi) {
       uint64_t mid = lo + (hi - lo) / 2;
 
-      if (fill(tr, interesting, base, i, mid, 1)) {
+      tfill(tr->t, interesting, i, mid, 1);
+      if (accept(tr, interesting, base)) {
         hi      = mid;
         reduced = true;
       } else
