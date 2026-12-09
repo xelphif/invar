@@ -13,6 +13,8 @@
 #   1 property failed
 #   2 usage error
 
+GREP="grep -Fq"
+
 B=${1:-bin}
 fail=0
 cases=0
@@ -32,7 +34,7 @@ expect() {
 shows() {
   pat=$1; shift; cases=$((cases + 1))
   out=$("$@" 2>&1)
-  if ! printf '%s\n' "$out" | grep -q -- "$pat"; then
+  if ! printf '%s\n' "$out" | $GREP -- "$pat"; then
     echo "FAIL missing '$pat': $*"
     fail=1
   fi
@@ -42,7 +44,7 @@ shows() {
 hides() {
   pat=$1; shift; cases=$((cases + 1))
   out=$("$@" 2>&1)
-  if printf '%s\n' "$out" | grep -q -- "$pat"; then
+  if printf '%s\n' "$out" | $GREP -- "$pat"; then
     echo "FAIL unexpected '$pat': $*"
     fail=1
   fi
@@ -59,7 +61,7 @@ done
 
 expect 0 "$B/bst" -t 20
 expect 0 "$B/bst" -t 20 'insert_*' delete_find
-shows "patterns: insert_\*, delete_find" "$B/bst" -t 5 'insert_*' delete_find
+shows "patterns: insert_*, delete_find" "$B/bst" -t 5 'insert_*' delete_find
 expect 2 "$B/bst" typo
 expect 2 "$B/bst" insert_valid delte
 
@@ -118,6 +120,13 @@ expect 2 "$B/bst" -t 300abc
 expect 2 "$B/bst" -r 0
 expect 2 "$B/bst" -r abc
 
+# once globbing
+
+expect 1 "$B/failures" --once 'cut_*'
+expect 1 "$B/failures" --once cut_list
+expect 0 "$B/bst" --once 'delete_f*'
+expect 2 "$B/bst" --once 'insert_*'
+shows "'insert_*' matched 3 properties" "$B/bst" --once 'insert_*'
 
 if [ "$fail" = 0 ]; then
   echo "cli: $cases cases passed"

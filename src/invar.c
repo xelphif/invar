@@ -843,6 +843,7 @@ static enum verdict check(const struct invar_property *prop, int first) {
 struct plan {
   struct invar_specification spec;
   int                        first;
+  int                        count;
 };
 
 /* Verify a specification. */
@@ -887,19 +888,20 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
     va_end(args);
   }
 
-  fprintf(stream,
-          "Usage: %s [OPTIONS] [PATTERN...]\n"
-          "  -h | --help                 display this message\n"
-          "\n"
-          "  -s | --seed <hex>           set seed for specification\n"
-          "  -t | --trials <num>         set trials for specification\n"
-          "  -r | --replays <num>        set replays for specification\n"
-          "\n"
-          "       --once                 run property specified by name,\n"
-          "                              seed is used as given\n"
-          "\n"
-          "       --no-fork              do not run in a child process\n",
-          cmd);
+  fprintf(
+      stream,
+      "Usage: %s [OPTIONS] [PATTERN...]\n"
+      "  -h | --help                 display this message\n"
+      "\n"
+      "  -s | --seed <hex>           set seed for specification\n"
+      "  -t | --trials <num>         set trials for specification\n"
+      "  -r | --replays <num>        set replays for specification\n"
+      "\n"
+      "       --once                 run single property matching a pattern,\n"
+      "                              seed is used as given\n"
+      "\n"
+      "       --no-fork              do not run in a child process\n",
+      cmd);
 
   exit(code);
 }
@@ -1024,13 +1026,9 @@ static void parse(int argc, char *argv[], struct invar_config *env,
   sel->patterns = optind < argc ? &argv[optind] : NULL;
 }
 
-/* Match based on mode. If the `--once` flag has been enabled, we match strings
- * exactly, otherwise we use globbing. */
-static bool match(const char *pattern, const char *name, bool once) {
-  if (once)
-    return !strcmp(pattern, name);
-  else
-    return !fnmatch(pattern, name, 0);
+/* Match by globbing the property names. */
+static bool match(const char *pattern, const char *name) {
+  return !fnmatch(pattern, name, 0);
 }
 
 /* Ensure each pattern in a selector has atleast one match. */
@@ -1041,7 +1039,7 @@ static const char *unmatched(const struct invar_specification *spec,
   for (char **pattern = sel.patterns; *pattern; pattern++) {
     const struct invar_property *p;
     for (p = spec->props; p->predicate; p++)
-      if (match(*pattern, p->name, sel.once)) break;
+      if (match(*pattern, p->name)) break;
 
     if (!p->predicate) return *pattern;
   }
@@ -1053,7 +1051,7 @@ static const char *unmatched(const struct invar_specification *spec,
  * are no patterns, we return all properties. */
 static int map(const struct invar_property *props, struct invar_property *out,
                struct selection sel) {
-  size_t i = 0;
+  int i = 0;
 
   for (const struct invar_property *p = props; p->predicate; p++) {
     if (!sel.patterns) {
@@ -1062,7 +1060,7 @@ static int map(const struct invar_property *props, struct invar_property *out,
     }
 
     for (char **pattern = sel.patterns; *pattern; pattern++)
-      if (match(*pattern, p->name, sel.once)) {
+      if (match(*pattern, p->name)) {
         out[i++] = *p;
         break;
       }
@@ -1117,14 +1115,17 @@ static struct plan plan(const struct invar_specification *spec,
     first = selector.iteration;
 
     // We only have an iteration in our selector when the `--once` flag is set,
-    // and it is only valid when a property matches exactly. Thus, we can index
-    // 0, since it should be the only property in the selection.
+    // and `invar_entry` rejects any pattern that matches more than one property
+    // when the `--once` flag is set. Thus, it is safe to set the 0th property
+    // like so, since if the invariant is violated we will not be proceeding
+    // with the trials.
     selection[0].cfg.trials = 1;
   }
 
   return (struct plan){
       .spec  = effective,
       .first = first,
+      .count = selected,
   };
 }
 
@@ -1174,6 +1175,10 @@ int invar_entry(const struct invar_specification *spec, int argc,
   struct invar_property selection[size + 1] = {};
 
   const struct plan manifest = plan(spec, env, selector, selection);
+
+  if (selector.once && manifest.count != 1)
+    usage(stderr, argv[0], 2, "'%s' matched %d properties",
+          selector.patterns[0], manifest.count);
 
   return verify(&manifest, &selector);
 }
