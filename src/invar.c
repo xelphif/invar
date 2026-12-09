@@ -558,7 +558,7 @@ struct trial {
 
   const struct invar_property *prop;
 
-  struct printer pr;
+  bool exhibit; // replay with notes displayed
 };
 
 typedef enum verdict (*trial_fn)(struct trial *);
@@ -625,7 +625,7 @@ static struct result execute(trial_fn fn, struct trial *tr) {
 static bool attempt(struct trial *tr) {
   const struct invar_property *prop = tr->prop;
 
-  struct invar_context ctx = {.t = tr->t, .pr = tr->pr};
+  struct invar_context ctx = {.t = tr->t, .pr = {.print = tr->exhibit}};
 
   // Set timeout if configured for property.
   if (prop->cfg.timeout) alarm(prop->cfg.timeout);
@@ -686,9 +686,9 @@ static enum verdict replay(struct trial *tr) {
 
 /* Replay tape and print `note` statements */
 static void exhibit(struct trial *tr) {
-  tr->pr.print = true;
-  tr->pr.count = 0;
-  execute(replay, tr);
+  struct trial loud = *tr;
+  loud.exhibit      = true;
+  execute(replay, &loud);
 }
 
 static bool isflaky(struct trial *tr, struct result base) {
