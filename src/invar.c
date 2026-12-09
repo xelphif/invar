@@ -11,6 +11,7 @@
  */
 
 #include <errno.h>
+#include <fnmatch.h>
 #include <getopt.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -280,10 +281,10 @@ static struct invar_config cfgresolve(const struct invar_property *p,
   struct invar_config cfg =
       overlay(defaults, overlay(spec, overlay(p->cfg, env)));
 
-  // We must decide whether to pin the seed or hash with the provided seed. The
-  // parameter `seed` must be one of env, spec, and the default with respect to
-  // the precendence. We take the property's seed if it is present. If not,
-  // the point is moot and we hash with the seed that was resolved in `verify`.
+  // We prioritize a pinned seed in the property config, defaulting to our
+  // inherited seed hashed with the property name. If a property is ran with
+  // `--once` and a seed is specified in the cli, we instead construct an
+  // effective property with the given seed pinned to the new copy.
   cfg.seed = p->cfg.seed ? p->cfg.seed : seed ^ hash(p->name);
 
   return cfg;
@@ -835,9 +836,7 @@ static int verify(const struct invar_specification *spec,
       .capacity   = TAPE_DEFAULT_CAP,
   };
 
-  uint64_t seed = defaults.seed;
-  if (spec->cfg.seed) seed = spec->cfg.seed;
-  if (env.seed) seed = env.seed;
+  uint64_t seed = overlay(defaults, overlay(spec->cfg, env)).seed;
 
   printf("Verifying '%s' specification with seed 0x%016" PRIx64 "\n",
          spec->name, seed);
@@ -875,11 +874,15 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
   }
 
   fprintf(stream,
-          "Usage: %s [OPTIONS]\n"
+          "Usage: %s [OPTIONS] [PATTERN...]\n"
           "  -h | --help                 display this message\n"
           "\n"
-          "  -s | --seed <num>           set seed for specification\n"
+          "  -s | --seed <hex>           set seed for specification\n"
           "  -i | --iterations <num>     set iterations for specification\n"
+          "  -r | --replays <num>        set replays for specification\n"
+          "\n"
+          "       --once                 run property specified by name,\n"
+          "                              seed is used as given\n"
           "\n"
           "       --no-fork              do not run in a child process\n",
           cmd);
@@ -900,8 +903,82 @@ static bool uparse(const char *str, uint64_t *out, uintmax_t max, int base) {
   return true;
 }
 
+static bool iparse(const char *str, int64_t *out, intmax_t min, intmax_t max,
+                   int base) {
+  if (str == NULL || str[0] == '\0') return false;
+
+  char *endptr = NULL;
+  errno        = 0;
+  intmax_t n   = strtoimax(str, &endptr, base);
+
+  if (errno == ERANGE || *endptr != '\0' || n < min || max < n) return false;
+
+  *out = n;
+  return true;
+}
+
+enum opts {
+  OPT_ONCE = UCHAR_MAX + 1,
+  OPT_NOFORK,
+};
+
+struct selection {
+  char **patterns;
+  bool   once;
+};
+
+/* Match based on mode. If the `--once` flag has been enabled, we match strings
+ * exactly, otherwise we use globbing. */
+static bool match(const char *pattern, const char *name, bool once) {
+  if (once)
+    return !strcmp(pattern, name);
+  else
+    return !fnmatch(pattern, name, 0);
+}
+
+/* Ensure each pattern in a selector has atleast one match. */
+static const char *unmatched(const struct invar_specification *spec,
+                             struct selection                  s) {
+  for (char **pattern = s.patterns; *pattern; pattern++) {
+    const struct invar_property *p;
+    for (p = spec->props; p->predicate; p++)
+      if (match(*pattern, p->name, s.once)) break;
+
+    if (!p->predicate) return *pattern;
+  }
+
+  return NULL;
+}
+
+/* Construct a property array based on a selector. We need at least one pattern
+ * (which should be an invariant hence the panic) and we return false if we find
+ * a duplicate with the once flag enabled. */
+static bool map(const struct invar_property *props, struct invar_property *out,
+                struct selection s) {
+  if (!s.patterns || !s.patterns[0])
+    die("constructing selection with no patterns");
+
+  size_t i = 0;
+
+  for (const struct invar_property *p = props; p->predicate; p++)
+    for (char **pattern = s.patterns; *pattern; pattern++)
+      if (match(*pattern, p->name, s.once)) {
+        out[i++] = *p;
+        break;
+      }
+
+  if (s.once && i > 1) return false;
+
+  out[i] = (struct invar_property){0};
+
+  return true;
+}
+
 int invar_entry(const struct invar_specification *spec, int argc,
                 char *argv[]) {
+
+  if (!spec->name || !spec->props || !spec->props[0].predicate)
+    die("no name or properties in specification");
 
   const char *colorenv = getenv("NO_COLOR");
   if (colorenv && colorenv[0] != '\0')
@@ -909,31 +986,38 @@ int invar_entry(const struct invar_specification *spec, int argc,
   else
     color = isatty(STDOUT_FILENO);
 
-  struct invar_config env = {0};
+  struct invar_config env      = {0};
+  struct selection    selector = {0};
 
-  int opt;
-  int nofork = 0;
-
+  int           opt;
   struct option long_options[] = {
-      {"seed",       required_argument, NULL,    's'},
-      {"iterations", required_argument, NULL,    'i'},
-      {"no-fork",    no_argument,       &nofork, 1  },
-      {"help",       no_argument,       NULL,    'h'},
-      {NULL,         0,                 NULL,    0  },
+      {"seed",       required_argument, NULL, 's'       },
+      {"iterations", required_argument, NULL, 'i'       },
+      {"replays",    required_argument, NULL, 'r'       },
+      {"once",       no_argument,       NULL, OPT_ONCE  },
+      {"no-fork",    no_argument,       NULL, OPT_NOFORK},
+      {"help",       no_argument,       NULL, 'h'       },
+      {NULL,         0,                 NULL, 0         },
   };
 
-  int option_index = 0;
-  while ((opt = getopt_long(argc, argv, "hs:i:", long_options,
-                            &option_index)) != -1) {
+  while ((opt = getopt_long(argc, argv, "hs:i:r:", long_options, NULL)) != -1) {
     switch (opt) {
-    case 0:
+    case OPT_ONCE:
+      selector.once = true;
       break;
+
+    case OPT_NOFORK:
+      env.inprocess = true;
+      break;
+
     case 'h':
       usage(stdout, argv[0], 0, NULL);
+
     case 's':
-      if (!uparse(optarg, &env.seed, UINT64_MAX, 0))
+      if (!uparse(optarg, &env.seed, UINT64_MAX, 16) || env.seed == 0)
         usage(stderr, argv[0], 2, "invalid seed: %s", optarg);
       break;
+
     case 'i':
       uint64_t n = 0;
       if (!uparse(optarg, &n, INT_MAX, 10) || n == 0)
@@ -941,17 +1025,55 @@ int invar_entry(const struct invar_specification *spec, int argc,
       else
         env.iterations = n;
       break;
+
+    case 'r':
+      int64_t x = 0;
+      if (!iparse(optarg, &x, INT_MIN, INT_MAX, 10) || x == 0)
+        usage(stderr, argv[0], 2, "invalid replay count: %s", optarg);
+      else
+        env.replays = x;
+      break;
+
     case '?':
       usage(stderr, argv[0], 2, NULL);
+
     default:
       abort();
     }
   }
 
-  if (optind < argc)
-    usage(stderr, argv[0], 2, "unexpected argument: %s", argv[optind]);
+  if (selector.once && argc - optind != 1)
+    usage(stderr, argv[0], 2, "--once takes exactly one property name");
 
-  env.inprocess = nofork;
+  // If we don't have any patterns, we verify the entire specification.
+  if (optind == argc) return verify(spec, env);
+
+  selector.patterns = &argv[optind];
+
+  // Check if any patterns do not match any property names and error out.
+  const char *unseen = unmatched(spec, selector);
+  if (unseen)
+    usage(stderr, argv[0], 2, "no properties match pattern %s", unseen);
+
+  size_t size = 0;
+  for (const struct invar_property *p = spec->props; p->predicate; p++)
+    size++;
+
+  struct invar_property selection[size + 1] = {};
+
+  // Construct a specification only consisting of selected properties.
+  if (!map(spec->props, selection, selector))
+    die("duplicate property name in specification: %s", selector.patterns[0]);
+
+  // If we have the once flag, we must set the seed of the sole property we
+  // selected so that this seed takes priority.
+  if (selector.once && env.seed) selection[0].cfg.seed = env.seed;
+
+  spec = &(const struct invar_specification){
+      .name  = spec->name,
+      .props = selection,
+      .cfg   = spec->cfg,
+  };
 
   return verify(spec, env);
 }
