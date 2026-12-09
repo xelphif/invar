@@ -269,6 +269,11 @@ static struct invar_config overlay(struct invar_config base,
   return top;
 }
 
+struct selection {
+  char **patterns;
+  bool   once;
+};
+
 /* Resolve the effective configuration, maintaining configuration
  * precedence. */
 static struct invar_config cfgresolve(const struct invar_property *p,
@@ -367,6 +372,24 @@ static struct result_str result_str[] = {
     [ERR]  = {"ERR",  RED   },
 };
 
+static void hprint(const struct invar_specification *spec,
+                   const struct selection *sel, uint64_t seed) {
+  if (sel && sel->once) return;
+
+  printf("Verifying '%s%s%s' specification with seed 0x%016" PRIx64,
+         strcolor(BOLD), spec->name, strcolor(RESET), seed);
+
+  if (sel && sel->patterns) {
+    printf(" (patterns: ");
+    char **pattern;
+    for (pattern = sel->patterns; *(pattern + 1); pattern++)
+      printf("%s, ", *pattern);
+    printf("%s)", *pattern);
+  }
+
+  printf("\n");
+}
+
 static void rprint(const struct invar_property *prop, struct invar_config cfg,
                    struct result *r, struct stats *s, bool flaky) {
 
@@ -400,7 +423,9 @@ static void rprint(const struct invar_property *prop, struct invar_config cfg,
            strcolor(RED), strcolor(RESET));
 }
 
-static void sumprint(int ac[ERR + 1]) {
+static void sumprint(int ac[ERR + 1], const struct selection *sel) {
+  if (sel && sel->once) return;
+
   int passed  = ac[OK];
   int failed  = ac[FAIL];
   int skipped = ac[SKIP];
@@ -814,7 +839,7 @@ static enum verdict check(struct invar_config          c,
 
 /* Verify a specification. */
 static int verify(const struct invar_specification *spec,
-                  const struct invar_config         env) {
+                  const struct invar_config env, const struct selection *sel) {
 
   // Stats accumulator.
   //    Indexes:
@@ -838,8 +863,7 @@ static int verify(const struct invar_specification *spec,
 
   uint64_t seed = overlay(defaults, overlay(spec->cfg, env)).seed;
 
-  printf("Verifying '%s' specification with seed 0x%016" PRIx64 "\n",
-         spec->name, seed);
+  hprint(spec, sel, seed);
 
   for (const struct invar_property *prop = spec->props; prop->predicate != NULL;
        prop++) {
@@ -850,7 +874,7 @@ static int verify(const struct invar_specification *spec,
     ac[check(c, prop)]++;
   }
 
-  sumprint(ac);
+  sumprint(ac, sel);
 
   return ac[FAIL] || ac[SKIP] || ac[ERR];
 }
@@ -920,11 +944,6 @@ static bool iparse(const char *str, int64_t *out, intmax_t min, intmax_t max,
 enum opts {
   OPT_ONCE = UCHAR_MAX + 1,
   OPT_NOFORK,
-};
-
-struct selection {
-  char **patterns;
-  bool   once;
 };
 
 /* Match based on mode. If the `--once` flag has been enabled, we match strings
@@ -1046,7 +1065,7 @@ int invar_entry(const struct invar_specification *spec, int argc,
     usage(stderr, argv[0], 2, "--once takes exactly one property name");
 
   // If we don't have any patterns, we verify the entire specification.
-  if (optind == argc) return verify(spec, env);
+  if (optind == argc) return verify(spec, env, NULL);
 
   sel.patterns = &argv[optind];
 
@@ -1075,5 +1094,5 @@ int invar_entry(const struct invar_specification *spec, int argc,
       .cfg   = spec->cfg,
   };
 
-  return verify(spec, env);
+  return verify(spec, env, &sel);
 }
