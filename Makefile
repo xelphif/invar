@@ -16,7 +16,8 @@
 #   make check-<name>     build and run example by name without ignoring exit code
 #   make test-<name>      build and run unit test by name
 #   make test             build and run all unit tests
-#   make ci               build and run check-bst and test under sanitizers
+#   make cli              build and run end-to-end cli tests
+#   make ci               build and run check-bst, test, and cli under sanitizers
 #   make clean            remove build/ and bin/
 
 CC       ?= cc
@@ -97,12 +98,15 @@ test-%: $(BIN)/test/%
 
 test: $(TESTS:$(BIN)/test/%=test-%)
 
+cli: $(BIN)/failures $(BIN)/bst
+	$(SAN_ENV) ./test/cli.sh $(BIN)
+
 ci:
-	$(MAKE) SAN=1 check-bst test
+	$(MAKE) SAN=1 check-bst test cli
 
 clean:
 	rm -rf build bin
 
 -include $(wildcard $(BUILD)/src/*.d $(BUILD)/example/*.d $(BUILD)/test/*.d)
 
-.PHONY: all san clean run-all ci test
+.PHONY: all san clean run-all ci test cli
