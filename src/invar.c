@@ -904,14 +904,19 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
   exit(code);
 }
 
-static bool uparse(const char *str, uint64_t *out, uintmax_t max, int base) {
-  if (str == NULL || str[0] == '\0' || strchr(str, '-') != NULL) return false;
+static bool uparse(const char *str, uint64_t *out, uintmax_t max,
+                   char delimiter, int base) {
+  if (str == NULL || str[0] == '\0') return false;
+  if (strchr(str, '-') != NULL) return false;
 
   char *endptr = NULL;
   errno        = 0;
   uintmax_t n  = strtoumax(str, &endptr, base);
 
-  if (errno == ERANGE || *endptr != '\0' || n > max) return false;
+  if (errno == ERANGE) return false;
+  if (n > max) return false;
+
+  if (*endptr != '\0' && *endptr != delimiter) return false;
 
   *out = n;
   return true;
@@ -925,30 +930,11 @@ static bool iparse(const char *str, int64_t *out, intmax_t min, intmax_t max,
   errno        = 0;
   intmax_t n   = strtoimax(str, &endptr, base);
 
-  if (errno == ERANGE || *endptr != '\0' || n < min || max < n) return false;
+  if (errno == ERANGE) return false;
+  if (*endptr != '\0') return false;
+  if (n < min || max < n) return false;
 
   *out = n;
-  return true;
-}
-
-static bool sparse(char *str, uint64_t *seed, int *iter, bool once) {
-  if (!str || str[0] == '\0') return !(*seed = 0);
-
-  char delimiter = ':';
-
-  char *itertok = strchr(str, delimiter);
-
-  if (itertok) *(itertok++) = '\0';
-
-  if (!uparse(str, seed, UINT64_MAX, 16) || *seed == 0) return false;
-
-  if (itertok && !once) return false;
-  if (!itertok) return true;
-
-  uint64_t it;
-  if (!uparse(itertok, &it, INT_MAX, 10)) return false;
-  *iter = it;
-
   return true;
 }
 
@@ -966,7 +952,6 @@ static void parse(int argc, char *argv[], struct invar_config *env,
   };
 
   int           opt;
-  char         *seedstr        = NULL;
   struct option long_options[] = {
       {"seed",    required_argument, NULL, 's'       },
       {"trials",  required_argument, NULL, 't'       },
@@ -991,12 +976,24 @@ static void parse(int argc, char *argv[], struct invar_config *env,
       usage(stdout, argv[0], 0, NULL);
 
     case 's':
-      seedstr = optarg;
+      char     delimiter = ':';
+      uint64_t seed      = 0;
+      if (!uparse(optarg, &seed, UINT64_MAX, delimiter, 16) || seed == 0)
+        usage(stderr, argv[0], 2, "invalid seed: %s", optarg);
+      env->seed = seed;
+
+      int64_t iter = -1;
+      char   *rest = strchr(optarg, delimiter);
+      if (rest)
+        if (!iparse(rest + 1, &iter, 0, INT_MAX, 10))
+          usage(stderr, argv[0], 2, "invalid iteration: %s", optarg);
+      sel->iteration = iter;
+
       break;
 
     case 't':
       uint64_t n = 0;
-      if (!uparse(optarg, &n, INT_MAX, 10) || n == 0)
+      if (!uparse(optarg, &n, INT_MAX, 0, 10) || n == 0)
         usage(stderr, argv[0], 2, "invalid trial count: %s", optarg);
       else
         env->trials = n;
@@ -1018,11 +1015,11 @@ static void parse(int argc, char *argv[], struct invar_config *env,
     }
   }
 
+  if (!sel->once && sel->iteration >= 0)
+    usage(stderr, argv[0], 2, "specifying an iteration requires --once");
+
   if (sel->once && argc - optind != 1)
     usage(stderr, argv[0], 2, "--once takes exactly one property name");
-
-  if (!sparse(seedstr, &env->seed, &sel->iteration, sel->once))
-    usage(stderr, argv[0], 2, "invalid seed: %s", seedstr);
 
   sel->patterns = optind < argc ? &argv[optind] : NULL;
 }
