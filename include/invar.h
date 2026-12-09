@@ -19,7 +19,7 @@
  */
 #define INVAR_CONFIG_FIELDS(X) \
   X(uint64_t, seed)            \
-  X(int, iterations)           \
+  X(int, trials)               \
   X(int, replays)              \
   X(size_t, capacity)          \
   X(bool, inprocess)           \

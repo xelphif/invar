@@ -29,7 +29,7 @@
 
 #define TAPE_DEFAULT_CAP 8192
 
-#define PROP_DEFAULT_ITER    100
+#define PROP_DEFAULT_TRIALS  100
 #define PROP_DEFAULT_REPLAYS 10
 
 /*
@@ -272,6 +272,7 @@ static struct invar_config overlay(struct invar_config base,
 struct selection {
   char **patterns;
   bool   once;
+  int    iteration;
 };
 
 /* Resolve the effective configuration, maintaining configuration
@@ -296,7 +297,7 @@ static struct invar_config cfgresolve(const struct invar_property *p,
 }
 
 static bool cfgvalid(struct invar_config c) {
-  return c.iterations > 0 && c.capacity > 0;
+  return c.trials > 0 && c.capacity > 0;
 }
 
 /*
@@ -511,6 +512,8 @@ struct trial {
   struct result *r;
   struct stats  *s;
 
+  int iteration;
+
   const struct invar_property *prop;
   struct invar_config          cfg;
 
@@ -588,31 +591,41 @@ static bool attempt(struct trial *tr) {
   return ok;
 }
 
-/* Run predicate based on seed and iterations, returning on first failure for
- * potential shrinking. */
-static enum verdict run(struct trial *tr) {
+/* Run a single trial at iteration `i`. A trial that overruns the tape is
+ * discarded and reported as SKIP. */
+static enum verdict step(struct trial *tr, int i) {
+  struct tape *t = tr->t;
 
-  struct tape  *t = tr->t;
+  // Record iteration before execution for crash reporting.
+  tr->s->iter = i;
+  tseed(t, mix(tr->cfg.seed, i));
+
+  bool ok = attempt(tr);
+
+  if (t->overrun) return SKIP;
+
+  return ok ? OK : FAIL;
+}
+
+/* Run predicate based on seed and iterations, returning on first failure for
+ * potential shrinking. If a specific iteration was selected, run only that
+ * trial. */
+static enum verdict run(struct trial *tr) {
   struct stats *s = tr->s;
 
-  for (int i = 0, passed = 0; passed < tr->cfg.iterations; i++) {
+  if (tr->iteration > -1) {
+    enum verdict v = step(tr, tr->iteration);
+    if (v == SKIP) s->skipped = 1;
+    return v;
+  }
 
-    // Record iteration before execution for crash reporting.
-    s->iter = i;
-    tseed(t, mix(tr->cfg.seed, i));
-
-    bool ok = attempt(tr);
+  for (int i = 0, passed = 0; passed < tr->cfg.trials; i++) {
+    enum verdict v = step(tr, i);
 
     // If we discard too many trials, we give up on the property.
-    if (t->overrun) {
-      if (++s->skipped == tr->cfg.iterations) return SKIP;
-
-      continue;
-    }
-
-    if (!ok) return FAIL;
-
-    passed++;
+    if (v == SKIP && ++s->skipped == tr->cfg.trials) return SKIP;
+    if (v == FAIL) return FAIL;
+    if (v == OK) passed++;
   }
 
   return OK;
@@ -802,7 +815,7 @@ static void shrink(struct trial *tr, struct result base) {
 
 /* Check a property and return a verdict. */
 static enum verdict check(struct invar_config          c,
-                          const struct invar_property *prop) {
+                          const struct invar_property *prop, int iteration) {
 
   struct shared *shm = shminit(c.capacity);
 
@@ -811,6 +824,8 @@ static enum verdict check(struct invar_config          c,
       .r    = &shm->r,
       .s    = &shm->s,
       .t    = shmtape(shm),
+
+      .iteration = iteration,
 
       .cfg = c,
   };
@@ -855,10 +870,10 @@ static int verify(const struct invar_specification *spec,
   //
   // Seeds are decided at the property level.
   const struct invar_config defaults = {
-      .seed       = getseed(),
-      .iterations = PROP_DEFAULT_ITER,
-      .replays    = PROP_DEFAULT_REPLAYS,
-      .capacity   = TAPE_DEFAULT_CAP,
+      .seed     = getseed(),
+      .trials   = PROP_DEFAULT_TRIALS,
+      .replays  = PROP_DEFAULT_REPLAYS,
+      .capacity = TAPE_DEFAULT_CAP,
   };
 
   uint64_t seed = overlay(defaults, overlay(spec->cfg, env)).seed;
@@ -871,7 +886,9 @@ static int verify(const struct invar_specification *spec,
     struct invar_config c = cfgresolve(prop, env, spec->cfg, defaults, seed);
     if (!cfgvalid(c)) die("configuration for %s is not valid", prop->name);
 
-    ac[check(c, prop)]++;
+    int iteration = sel ? sel->iteration : -1;
+
+    ac[check(c, prop, iteration)]++;
   }
 
   sumprint(ac, sel);
@@ -902,7 +919,7 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
           "  -h | --help                 display this message\n"
           "\n"
           "  -s | --seed <hex>           set seed for specification\n"
-          "  -i | --iterations <num>     set iterations for specification\n"
+          "  -t | --trials <num>         set trials for specification\n"
           "  -r | --replays <num>        set replays for specification\n"
           "\n"
           "       --once                 run property specified by name,\n"
@@ -938,6 +955,27 @@ static bool iparse(const char *str, int64_t *out, intmax_t min, intmax_t max,
   if (errno == ERANGE || *endptr != '\0' || n < min || max < n) return false;
 
   *out = n;
+  return true;
+}
+
+static bool sparse(char *str, uint64_t *seed, int *iter, bool once) {
+  if (!str || str[0] == '\0') return !(*seed = 0);
+
+  char delimiter = ':';
+
+  char *itertok = strchr(str, delimiter);
+
+  if (itertok) *(itertok++) = '\0';
+
+  if (!uparse(str, seed, UINT64_MAX, 16) || *seed == 0) return false;
+
+  if (itertok && !once) return false;
+  if (!itertok) return true;
+
+  uint64_t it;
+  if (!uparse(itertok, &it, INT_MAX, 10)) return false;
+  *iter = it;
+
   return true;
 }
 
@@ -1006,20 +1044,23 @@ int invar_entry(const struct invar_specification *spec, int argc,
     color = isatty(STDOUT_FILENO);
 
   struct invar_config env = {0};
-  struct selection    sel = {0};
-
-  int           opt;
-  struct option long_options[] = {
-      {"seed",       required_argument, NULL, 's'       },
-      {"iterations", required_argument, NULL, 'i'       },
-      {"replays",    required_argument, NULL, 'r'       },
-      {"once",       no_argument,       NULL, OPT_ONCE  },
-      {"no-fork",    no_argument,       NULL, OPT_NOFORK},
-      {"help",       no_argument,       NULL, 'h'       },
-      {NULL,         0,                 NULL, 0         },
+  struct selection    sel = {
+      .iteration = -1,
   };
 
-  while ((opt = getopt_long(argc, argv, "hs:i:r:", long_options, NULL)) != -1) {
+  int           opt;
+  char         *seed           = NULL;
+  struct option long_options[] = {
+      {"seed",    required_argument, NULL, 's'       },
+      {"trials",  required_argument, NULL, 't'       },
+      {"replays", required_argument, NULL, 'r'       },
+      {"once",    no_argument,       NULL, OPT_ONCE  },
+      {"no-fork", no_argument,       NULL, OPT_NOFORK},
+      {"help",    no_argument,       NULL, 'h'       },
+      {NULL,      0,                 NULL, 0         },
+  };
+
+  while ((opt = getopt_long(argc, argv, "hs:t:r:", long_options, NULL)) != -1) {
     switch (opt) {
     case OPT_ONCE:
       sel.once = true;
@@ -1033,16 +1074,15 @@ int invar_entry(const struct invar_specification *spec, int argc,
       usage(stdout, argv[0], 0, NULL);
 
     case 's':
-      if (!uparse(optarg, &env.seed, UINT64_MAX, 16) || env.seed == 0)
-        usage(stderr, argv[0], 2, "invalid seed: %s", optarg);
+      seed = optarg;
       break;
 
-    case 'i':
+    case 't':
       uint64_t n = 0;
       if (!uparse(optarg, &n, INT_MAX, 10) || n == 0)
-        usage(stderr, argv[0], 2, "invalid iteration count: %s", optarg);
+        usage(stderr, argv[0], 2, "invalid trial count: %s", optarg);
       else
-        env.iterations = n;
+        env.trials = n;
       break;
 
     case 'r':
@@ -1063,6 +1103,9 @@ int invar_entry(const struct invar_specification *spec, int argc,
 
   if (sel.once && argc - optind != 1)
     usage(stderr, argv[0], 2, "--once takes exactly one property name");
+
+  if (!sparse(seed, &env.seed, &sel.iteration, sel.once))
+    usage(stderr, argv[0], 2, "invalid seed: %s", seed);
 
   // If we don't have any patterns, we verify the entire specification.
   if (optind == argc) return verify(spec, env, NULL);

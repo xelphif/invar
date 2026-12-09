@@ -139,9 +139,9 @@ INVAR_PROPERTY(must_leak_and_fail) {
 struct invar_property props[] = {
     INVAR_PROP(must_pass),
     INVAR_PROP(must_fail_first),
-    INVAR_PROP(must_fail_later, .iterations = 1000),
+    INVAR_PROP(must_fail_later, .trials = 1000),
     INVAR_PROP(must_abort),
-    INVAR_PROP(must_segv_later, .iterations = 1000, .replays = -1),
+    INVAR_PROP(must_segv_later, .trials = 1000, .replays = -1),
     INVAR_PROP(must_give_up, .capacity = 4),
     INVAR_PROP(must_discard_some, .capacity = 4),
     INVAR_PROP(must_defer),
