@@ -862,13 +862,8 @@ static int verify(const struct invar_specification *spec,
   hprint(spec, sel, spec->cfg.seed);
 
   for (const struct invar_property *prop = spec->props; prop->predicate != NULL;
-       prop++) {
-
-    if (!cfgvalid(prop->cfg))
-      die("configuration for %s is not valid", prop->name);
-
+       prop++)
     ac[check(prop, sel->iteration)]++;
-  }
 
   sumprint(ac, sel);
 
@@ -1144,8 +1139,12 @@ int invar_entry(const struct invar_specification *spec, int argc,
           .cfg   = overlay(defaults, overlay(spec->cfg, env)),
       };
 
-  for (int i = 0; i < selected; i++)
+  for (int i = 0; i < selected; i++) {
     selection[i].cfg = cfgresolve(&selection[i], env, manifest->cfg);
+
+    if (!cfgvalid(selection[i].cfg))
+      die("configuration for %s is not valid", selection[i].name);
+  }
 
   return verify(manifest, &sel);
 }
