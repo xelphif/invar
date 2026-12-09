@@ -107,6 +107,22 @@ static void tinit(struct tape *t, size_t capacity) {
   t->cap = capacity;
 }
 
+static size_t tsize(size_t cap) {
+  return offsetof(struct tape, w) + cap * sizeof(uint64_t);
+}
+
+static struct tape *talloc(size_t capacity) {
+  struct tape *t = malloc(tsize(capacity));
+
+  if (!t) die("failed to allocate tape");
+
+  tinit(t, capacity);
+
+  return t;
+}
+
+static void tfree(struct tape *t) { free(t); }
+
 /* Rewind tape for replays without affecting the length. */
 static void trewind(struct tape *t) {
   t->off     = 0;
@@ -123,17 +139,13 @@ static void tseed(struct tape *t, uint64_t seed) {
   t->seed    = seed;
 }
 
-static size_t tsize(size_t cap) {
-  return offsetof(struct tape, w) + cap * sizeof(uint64_t);
-}
+static void tload(struct tape *t, const uint64_t w[], size_t len) {
+  if (t->cap < len) die("attempting to load a tape larger than capacity");
 
-static void tcopy(struct tape *dest, const struct tape *src) {
-  if (dest->cap < src->len) die("attempting to copy a tape larger than dest");
+  t->len = len;
+  memcpy(t->w, w, sizeof(uint64_t) * len);
 
-  dest->len = src->len;
-  memcpy(dest->w, src->w, sizeof(uint64_t) * src->len);
-
-  trewind(dest);
+  trewind(t);
 }
 
 /* Derive entropy using the word's index in the tape and the seed. */
@@ -680,10 +692,9 @@ static bool accept(struct trial *tr, struct tape *interesting,
   if (shortlexcmp(t, interesting) >= 0) return false;
 
   bool accepted;
-  if ((accepted = resultcmp(base, execute(replay, tr)))) {
-    tcopy(interesting, t);
-    interesting->len = t->off;
-  }
+  if ((accepted = resultcmp(base, execute(replay, tr))))
+    // Counterexample is trimmed to what the predicate consumed.
+    tload(interesting, t->w, t->off);
 
   return accepted;
 }
@@ -693,7 +704,7 @@ static bool fill(struct trial *tr, struct tape *interesting, struct result base,
                  size_t i, uint64_t w, size_t n) {
   struct tape *t = tr->t;
 
-  tcopy(t, interesting);
+  tload(t, interesting->w, interesting->len);
 
   for (size_t j = i; j < i + n && j < t->len; j++) {
     t->w[j] = w;
@@ -708,7 +719,7 @@ static bool cut(struct trial *tr, struct tape *interesting, struct result base,
                 size_t i, size_t n) {
   struct tape *t = tr->t;
 
-  tcopy(t, interesting);
+  tload(t, interesting->w, interesting->len);
 
   n = n > t->len - i ? t->len - i : n;
 
@@ -782,13 +793,8 @@ static bool reduce(struct trial *tr, struct tape *interesting,
 static void shrink(struct trial *tr, struct result base) {
   struct tape *t = tr->t;
 
-  size_t size = tsize(t->len);
-
-  struct tape *interesting = malloc(size);
-
-  if (!interesting) die("failed to allocate interesting buffer");
-  interesting->cap = t->len;
-  tcopy(interesting, t);
+  struct tape *interesting = talloc(t->len);
+  tload(interesting, t->w, t->len);
 
   bool shrunk;
   do {
@@ -797,9 +803,9 @@ static void shrink(struct trial *tr, struct result base) {
     shrunk |= reduce(tr, interesting, base);
   } while (shrunk);
 
-  tcopy(t, interesting);
+  tload(t, interesting->w, interesting->len);
 
-  free(interesting);
+  tfree(interesting);
 }
 
 /*

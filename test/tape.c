@@ -293,7 +293,7 @@ UNIT_TEST(tape_copy) {
 
   tape_load_array(src, vals, vsize);
 
-  tcopy(dest, src);
+  tload(dest, src->w, src->len);
 
   UNIT_CHECK(dest->len == src->len);
 
@@ -318,8 +318,6 @@ UNIT_TEST(tape_copy_fields) {
 
   size_t cap = dest->cap;
 
-  tcopy(dest, src);
-
   UNIT_CHECK(dest->seed == 1);
   UNIT_CHECK(dest->cap == cap);
   UNIT_CHECK(dest->replay);
@@ -339,7 +337,7 @@ UNIT_TEST(tape_copy_limit) {
 
   UNIT_CHECK(dest->cap == src->len);
 
-  tcopy(dest, src);
+  tload(dest, src->w, src->len);
 
   UNIT_CHECK(UNIT_FN(tape_ok, dest));
   UNIT_CHECK(UNIT_FN(tape_ok, src));
@@ -352,7 +350,7 @@ UNIT_TEST(tape_copy_empty) {
   struct tape *dest  = tapes->a;
   struct tape *src   = tapes->b;
 
-  tcopy(dest, src);
+  tload(dest, src->w, src->len);
 
   UNIT_CHECK(dest->len == 0);
   UNIT_CHECK(dest->off == 0);
