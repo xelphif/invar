@@ -701,16 +701,16 @@ static const char *colors[] = {[RESET]  = "\033[0m",
                                [GREEN]  = "\033[1;32m",
                                [YELLOW] = "\033[1;33m"};
 
-struct reporter {
+struct printer {
   FILE       *stream;
   bool        single;
   const char *cmd;
   const char *palette[NCOLORS];
 };
 
-static struct reporter repinit(FILE *stream, bool single, const char *cmd) {
+static struct printer repinit(FILE *stream, bool single, const char *cmd) {
 
-  struct reporter r = {.stream = stream, .single = single, .cmd = cmd};
+  struct printer r = {.stream = stream, .single = single, .cmd = cmd};
 
   bool        color;
   const char *colorenv = getenv("NO_COLOR");
@@ -737,98 +737,96 @@ static struct result_str result_str[] = {
     [ERR]  = {"ERR",  RED   },
 };
 
-static void hprint(const struct reporter            *reporter,
+static void hprint(const struct printer             *printer,
                    const struct invar_specification *spec, char **patterns) {
-  if (reporter->single) return;
+  if (printer->single) return;
 
-  fprintf(reporter->stream, "Verifying '%s%s%s' (seed: 0x%016" PRIx64,
-          reporter->palette[BOLD], spec->name, reporter->palette[RESET],
+  fprintf(printer->stream, "Verifying '%s%s%s' (seed: 0x%016" PRIx64,
+          printer->palette[BOLD], spec->name, printer->palette[RESET],
           spec->cfg.seed);
 
   if (patterns) {
-    fprintf(reporter->stream, ", patterns: ");
+    fprintf(printer->stream, ", patterns: ");
     char **pattern;
     for (pattern = patterns; *(pattern + 1); pattern++)
-      fprintf(reporter->stream, "%s, ", *pattern);
-    fprintf(reporter->stream, "%s", *pattern);
+      fprintf(printer->stream, "%s, ", *pattern);
+    fprintf(printer->stream, "%s", *pattern);
   }
 
-  fprintf(reporter->stream, ")\n");
+  fprintf(printer->stream, ")\n");
 }
 
-static void rprint(const struct reporter       *reporter,
+static void rprint(const struct printer        *printer,
                    const struct invar_property *prop, const struct result *r,
                    const struct stats *s, const struct notes *n, bool flaky) {
 
-  fprintf(reporter->stream, "  %s%-4s%s %s%s%s\n",
-          reporter->palette[result_str[r->v].c], result_str[r->v].str,
-          reporter->palette[RESET], reporter->palette[BOLD], prop->name,
-          reporter->palette[RESET]);
+  fprintf(printer->stream, "  %s%-4s%s %s%s%s\n",
+          printer->palette[result_str[r->v].c], result_str[r->v].str,
+          printer->palette[RESET], printer->palette[BOLD], prop->name,
+          printer->palette[RESET]);
 
   if (r->v == OK) return;
 
   if (r->v == SKIP) {
-    fprintf(reporter->stream, "       discards: %d\n", s->skipped);
+    fprintf(printer->stream, "       discards: %d\n", s->skipped);
     return;
   }
 
-  fprintf(reporter->stream, "       seed:     0x%016" PRIx64, prop->cfg.seed);
-  if (r->v == FAIL) fprintf(reporter->stream, ", iteration %d", s->iter);
-  fprintf(reporter->stream, "\n");
+  fprintf(printer->stream, "       seed:     0x%016" PRIx64, prop->cfg.seed);
+  if (r->v == FAIL) fprintf(printer->stream, ", iteration %d", s->iter);
+  fprintf(printer->stream, "\n");
 
   if (flaky)
-    fprintf(reporter->stream,
-            "     %s!%s flaky:    replays did not reproduce\n",
-            reporter->palette[YELLOW], reporter->palette[RESET]);
+    fprintf(printer->stream, "     %s!%s flaky:    replays did not reproduce\n",
+            printer->palette[YELLOW], printer->palette[RESET]);
 
   if (r->e == SIGNALED)
-    fprintf(reporter->stream, "     %s!%s signal:   %s\n",
-            reporter->palette[RED], reporter->palette[RESET],
-            strsignal(r->code));
+    fprintf(printer->stream, "     %s!%s signal:   %s\n", printer->palette[RED],
+            printer->palette[RESET], strsignal(r->code));
   else if (r->e == EXITED)
-    fprintf(reporter->stream,
+    fprintf(printer->stream,
             "     %s!%s exited:   predicate exited early with code %d\n",
-            reporter->palette[YELLOW], reporter->palette[RESET], r->code);
+            printer->palette[YELLOW], printer->palette[RESET], r->code);
   else if (r->v == ERR)
-    fprintf(reporter->stream,
+    fprintf(printer->stream,
             "     %s!%s err:      child exited abnormally after the predicate "
             "returned; see stderr\n",
-            reporter->palette[RED], reporter->palette[RESET]);
+            printer->palette[RED], printer->palette[RESET]);
 
   if (flaky) return;
 
-  if (n->len > 0) fprintf(reporter->stream, "       counterexample:\n");
+  if (n->len > 0) fprintf(printer->stream, "       counterexample:\n");
 
   const char *p = n->buf;
   while (*p != '\0') {
     const char *q = strchr(p, '\n');
-    fprintf(reporter->stream, "       |  %.*s", (int)(q - p) + 1, p);
+    fprintf(printer->stream, "       |  %.*s", (int)(q - p) + 1, p);
     p = q + 1;
   }
 
-  if (n->truncated) fprintf(reporter->stream, "       |  ...\n");
+  if (n->truncated) fprintf(printer->stream, "       |  ...\n");
 
-  if (reporter->single || r->v != FAIL) return;
+  if (printer->single || r->v != FAIL) return;
 
-  fprintf(reporter->stream,
+  fprintf(printer->stream,
           "       rerun:    %s --once %s -s 0x%016" PRIx64 ":%d\n",
-          reporter->cmd, prop->name, prop->cfg.seed, s->iter);
+          printer->cmd, prop->name, prop->cfg.seed, s->iter);
 }
 
-static void sumprint(const struct reporter *reporter, int ac[ERR + 1]) {
-  if (reporter->single) return;
+static void sumprint(const struct printer *printer, int ac[ERR + 1]) {
+  if (printer->single) return;
 
   int passed  = ac[OK];
   int failed  = ac[FAIL];
   int skipped = ac[SKIP];
   int errors  = ac[ERR];
 
-  fprintf(reporter->stream, "\n  %d passed, %d failed, %d skipped", passed,
+  fprintf(printer->stream, "\n  %d passed, %d failed, %d skipped", passed,
           failed, skipped);
 
-  if (errors) fprintf(reporter->stream, ", %d errored", errors);
+  if (errors) fprintf(printer->stream, ", %d errored", errors);
 
-  fprintf(reporter->stream, " (%d properties)\n",
+  fprintf(printer->stream, " (%d properties)\n",
           passed + failed + skipped + errors);
 }
 
@@ -993,7 +991,7 @@ static struct plan plan(const struct invar_specification *spec,
 
 /* Check a property and return a verdict. */
 static enum verdict check(const struct invar_property *prop,
-                          const struct reporter *reporter, int first) {
+                          const struct printer *printer, int first) {
 
   struct shared *shm = shminit(prop->cfg.capacity);
 
@@ -1022,7 +1020,7 @@ static enum verdict check(const struct invar_property *prop,
 
   if (failure && !flaky) exhibit(&tr);
 
-  rprint(reporter, prop, &base, tr.s, tr.n, flaky);
+  rprint(printer, prop, &base, tr.s, tr.n, flaky);
 
   shmfree(shm, prop->cfg.capacity);
 
@@ -1030,20 +1028,19 @@ static enum verdict check(const struct invar_property *prop,
 }
 
 /* Verify a specification. */
-static int verify(const struct plan     *manifest,
-                  const struct reporter *reporter) {
+static int verify(const struct plan *manifest, const struct printer *printer) {
 
   const struct invar_specification *spec = &manifest->spec;
 
   int ac[ERR + 1] = {0};
 
-  hprint(reporter, spec, manifest->patterns);
+  hprint(printer, spec, manifest->patterns);
 
   for (const struct invar_property *prop = spec->props; prop->predicate != NULL;
        prop++)
-    ac[check(prop, reporter, manifest->first)]++;
+    ac[check(prop, printer, manifest->first)]++;
 
-  sumprint(reporter, ac);
+  sumprint(printer, ac);
 
   return ac[FAIL] || ac[SKIP] || ac[ERR];
 }
@@ -1240,7 +1237,7 @@ int invar_entry(const struct invar_specification *spec, int argc,
 
   parse(argc, argv, &env, &selector);
 
-  struct reporter reporter = repinit(stdout, selector.once, argv[0]);
+  struct printer printer = repinit(stdout, selector.once, argv[0]);
 
   // Check if any patterns do not match any property names and error out.
   const char *unseen = unmatched(spec, selector);
@@ -1255,5 +1252,5 @@ int invar_entry(const struct invar_specification *spec, int argc,
     usage(stderr, argv[0], 2, "'%s' matched %d properties",
           selector.patterns[0], manifest.count);
 
-  return verify(&manifest, &reporter);
+  return verify(&manifest, &printer);
 }
