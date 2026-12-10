@@ -708,9 +708,9 @@ struct printer {
   const char *palette[NCOLORS];
 };
 
-static struct printer repinit(FILE *stream, bool single, const char *cmd) {
+static struct printer pinit(FILE *stream, bool single, const char *cmd) {
 
-  struct printer r = {.stream = stream, .single = single, .cmd = cmd};
+  struct printer pr = {.stream = stream, .single = single, .cmd = cmd};
 
   bool        color;
   const char *colorenv = getenv("NO_COLOR");
@@ -720,9 +720,9 @@ static struct printer repinit(FILE *stream, bool single, const char *cmd) {
     color = isatty(fileno(stream));
 
   for (int i = 0; i < NCOLORS; i++)
-    r.palette[i] = color ? colors[i] : "";
+    pr.palette[i] = color ? colors[i] : "";
 
-  return r;
+  return pr;
 }
 
 struct result_str {
@@ -737,97 +737,138 @@ static struct result_str result_str[] = {
     [ERR]  = {"ERR",  RED   },
 };
 
-static void hprint(const struct printer             *printer,
-                   const struct invar_specification *spec, char **patterns) {
-  if (printer->single) return;
+#define LABEL_WIDTH  10
+#define INDENT_WIDTH 5
+[[gnu::format(printf, 5, 6)]]
+static void pfield(const struct printer *pr, char mark, enum color c,
+                   const char *label, const char *fmt, ...) {
+  fprintf(pr->stream, "%*s", INDENT_WIDTH, "");
 
-  fprintf(printer->stream, "Verifying '%s%s%s' (seed: 0x%016" PRIx64,
-          printer->palette[BOLD], spec->name, printer->palette[RESET],
-          spec->cfg.seed);
+  if (mark != ' ') fprintf(pr->stream, "%s", pr->palette[c]);
 
-  if (patterns) {
-    fprintf(printer->stream, ", patterns: ");
-    char **pattern;
-    for (pattern = patterns; *(pattern + 1); pattern++)
-      fprintf(printer->stream, "%s, ", *pattern);
-    fprintf(printer->stream, "%s", *pattern);
-  }
+  fprintf(pr->stream, "%c", mark);
 
-  fprintf(printer->stream, ")\n");
+  if (mark != ' ') fprintf(pr->stream, "%s", pr->palette[RESET]);
+
+  fprintf(pr->stream, " ");
+
+  int written = fprintf(pr->stream, "%s:", label);
+  int padding = LABEL_WIDTH - written < 1 ? 1 : LABEL_WIDTH - written;
+  fprintf(pr->stream, "%*s", padding, "");
+
+  va_list args;
+  va_start(args, fmt);
+  vfprintf(pr->stream, fmt, args);
+  va_end(args);
+
+  fprintf(pr->stream, "\n");
 }
 
-static void rprint(const struct printer        *printer,
-                   const struct invar_property *prop, const struct result *r,
-                   const struct stats *s, const struct notes *n, bool flaky) {
+#define pdetail(printer, label, fmt, ...) \
+  pfield(printer, ' ', RESET, label, fmt __VA_OPT__(, ) __VA_ARGS__)
 
-  fprintf(printer->stream, "  %s%-4s%s %s%s%s\n",
-          printer->palette[result_str[r->v].c], result_str[r->v].str,
-          printer->palette[RESET], printer->palette[BOLD], prop->name,
-          printer->palette[RESET]);
+#define palert(printer, c, label, fmt, ...) \
+  pfield(printer, '!', c, label, fmt __VA_OPT__(, ) __VA_ARGS__)
 
-  if (r->v == OK) return;
+static void phead(const struct printer             *pr,
+                  const struct invar_specification *spec, char **patterns) {
+  if (pr->single) return;
 
-  if (r->v == SKIP) {
-    fprintf(printer->stream, "       discards: %d\n", s->skipped);
-    return;
+  fprintf(pr->stream, "Verifying '%s%s%s' (seed: 0x%016" PRIx64,
+          pr->palette[BOLD], spec->name, pr->palette[RESET], spec->cfg.seed);
+
+  if (patterns) {
+    fprintf(pr->stream, ", patterns: ");
+    char **pattern;
+    for (pattern = patterns; *(pattern + 1); pattern++)
+      fprintf(pr->stream, "%s, ", *pattern);
+    fprintf(pr->stream, "%s", *pattern);
   }
 
-  fprintf(printer->stream, "       seed:     0x%016" PRIx64, prop->cfg.seed);
-  if (r->v == FAIL) fprintf(printer->stream, ", iteration %d", s->iter);
-  fprintf(printer->stream, "\n");
+  fprintf(pr->stream, ")\n");
+}
 
-  if (flaky)
-    fprintf(printer->stream, "     %s!%s flaky:    replays did not reproduce\n",
-            printer->palette[YELLOW], printer->palette[RESET]);
+static void pnotes(const struct printer *pr, const struct notes *n) {
 
-  if (r->e == SIGNALED)
-    fprintf(printer->stream, "     %s!%s signal:   %s\n", printer->palette[RED],
-            printer->palette[RESET], strsignal(r->code));
-  else if (r->e == EXITED)
-    fprintf(printer->stream,
-            "     %s!%s exited:   predicate exited early with code %d\n",
-            printer->palette[YELLOW], printer->palette[RESET], r->code);
-  else if (r->v == ERR)
-    fprintf(printer->stream,
-            "     %s!%s err:      child exited abnormally after the predicate "
-            "returned; see stderr\n",
-            printer->palette[RED], printer->palette[RESET]);
-
-  if (flaky) return;
-
-  if (n->len > 0) fprintf(printer->stream, "       counterexample:\n");
+  if (n->len > 0 || n->truncated)
+    fprintf(pr->stream, "%*scounterexample:\n", INDENT_WIDTH + 2, "");
 
   const char *p = n->buf;
   while (*p != '\0') {
     const char *q = strchr(p, '\n');
-    fprintf(printer->stream, "       |  %.*s", (int)(q - p) + 1, p);
+    fprintf(pr->stream, "       |  %.*s", (int)(q - p) + 1, p);
     p = q + 1;
   }
 
-  if (n->truncated) fprintf(printer->stream, "       |  ...\n");
-
-  if (printer->single || r->v != FAIL) return;
-
-  fprintf(printer->stream,
-          "       rerun:    %s --once %s -s 0x%016" PRIx64 ":%d\n",
-          printer->cmd, prop->name, prop->cfg.seed, s->iter);
+  if (n->truncated) fprintf(pr->stream, "       |  ...\n");
 }
 
-static void sumprint(const struct printer *printer, int ac[ERR + 1]) {
-  if (printer->single) return;
+static void pstatus(const struct printer *pr, enum verdict v,
+                    const char *name) {
+  const char *accent = pr->palette[result_str[v].c];
+  const char *str    = result_str[v].str;
+
+  fprintf(pr->stream, "%*s", 2, "");
+
+  fprintf(pr->stream, "%s%-4s%s ", accent, str, pr->palette[RESET]);
+
+  fprintf(pr->stream, "%s%s%s\n", pr->palette[BOLD], name, pr->palette[RESET]);
+}
+
+static void pprop(const struct printer *pr, const struct invar_property *prop,
+                  const struct result *r, const struct stats *s,
+                  const struct notes *n, bool flaky) {
+
+  pstatus(pr, r->v, prop->name);
+
+  if (r->v == OK) return;
+
+  if (r->v == SKIP) {
+    pdetail(pr, "discards", "%d", s->skipped);
+    return;
+  }
+
+  if (r->v == FAIL)
+    pdetail(pr, "seed", "0x%016" PRIx64 ", iteration %d", prop->cfg.seed,
+            s->iter);
+  else
+    pdetail(pr, "seed", "0x%016" PRIx64, prop->cfg.seed);
+
+  if (flaky) palert(pr, YELLOW, "flaky", "replays did not reproduce");
+
+  if (r->e == SIGNALED)
+    palert(pr, RED, "signal", "%s", strsignal(r->code));
+  else if (r->e == EXITED)
+    palert(pr, YELLOW, "exited", "predicate exited early with code %d",
+           r->code);
+  else if (r->v == ERR)
+    palert(pr, RED, "err",
+           "child exited abnormally after the predicate returned; see stderr");
+
+  if (flaky) return;
+
+  pnotes(pr, n);
+
+  if (pr->single || r->v != FAIL) return;
+
+  pdetail(pr, "rerun", "%s --once %s -s 0x%016" PRIx64 ":%d", pr->cmd,
+          prop->name, prop->cfg.seed, s->iter);
+}
+
+static void psum(const struct printer *pr, int ac[ERR + 1]) {
+  if (pr->single) return;
 
   int passed  = ac[OK];
   int failed  = ac[FAIL];
   int skipped = ac[SKIP];
   int errors  = ac[ERR];
 
-  fprintf(printer->stream, "\n  %d passed, %d failed, %d skipped", passed,
-          failed, skipped);
+  fprintf(pr->stream, "\n  %d passed, %d failed, %d skipped", passed, failed,
+          skipped);
 
-  if (errors) fprintf(printer->stream, ", %d errored", errors);
+  if (errors) fprintf(pr->stream, ", %d errored", errors);
 
-  fprintf(printer->stream, " (%d properties)\n",
-          passed + failed + skipped + errors);
+  fprintf(pr->stream, " (%d properties)\n", passed + failed + skipped + errors);
 }
 
 /*
@@ -991,7 +1032,7 @@ static struct plan plan(const struct invar_specification *spec,
 
 /* Check a property and return a verdict. */
 static enum verdict check(const struct invar_property *prop,
-                          const struct printer *printer, int first) {
+                          const struct printer *pr, int first) {
 
   struct shared *shm = shminit(prop->cfg.capacity);
 
@@ -1020,7 +1061,7 @@ static enum verdict check(const struct invar_property *prop,
 
   if (failure && !flaky) exhibit(&tr);
 
-  rprint(printer, prop, &base, tr.s, tr.n, flaky);
+  pprop(pr, prop, &base, tr.s, tr.n, flaky);
 
   shmfree(shm, prop->cfg.capacity);
 
@@ -1028,19 +1069,19 @@ static enum verdict check(const struct invar_property *prop,
 }
 
 /* Verify a specification. */
-static int verify(const struct plan *manifest, const struct printer *printer) {
+static int verify(const struct plan *manifest, const struct printer *pr) {
 
   const struct invar_specification *spec = &manifest->spec;
 
   int ac[ERR + 1] = {0};
 
-  hprint(printer, spec, manifest->patterns);
+  phead(pr, spec, manifest->patterns);
 
   for (const struct invar_property *prop = spec->props; prop->predicate != NULL;
        prop++)
-    ac[check(prop, printer, manifest->first)]++;
+    ac[check(prop, pr, manifest->first)]++;
 
-  sumprint(printer, ac);
+  psum(pr, ac);
 
   return ac[FAIL] || ac[SKIP] || ac[ERR];
 }
@@ -1237,7 +1278,7 @@ int invar_entry(const struct invar_specification *spec, int argc,
 
   parse(argc, argv, &env, &selector);
 
-  struct printer printer = repinit(stdout, selector.once, argv[0]);
+  struct printer pr = pinit(stdout, selector.once, argv[0]);
 
   // Check if any patterns do not match any property names and error out.
   const char *unseen = unmatched(spec, selector);
@@ -1252,5 +1293,5 @@ int invar_entry(const struct invar_specification *spec, int argc,
     usage(stderr, argv[0], 2, "'%s' matched %d properties",
           selector.patterns[0], manifest.count);
 
-  return verify(&manifest, &printer);
+  return verify(&manifest, &pr);
 }
