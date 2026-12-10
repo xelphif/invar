@@ -92,6 +92,86 @@ static uint64_t mix(uint64_t seed, uint64_t index) {
 }
 
 /*
+ * base64 (RFC 4648)
+ */
+
+static const char b64[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/* Byte `k` of the word array, little-endian. */
+static uint8_t byteat(const uint64_t w[], size_t k) {
+  return w[k / 8] >> (k % 8 * 8);
+}
+
+/* Characters needed to encode `len` words, excluding the terminator. */
+static size_t b64size(size_t len) { return (len * 8 + 2) / 3 * 4; }
+
+/* Words needed to hold the decoding of `n` characters, an upper bound. */
+static size_t b64words(size_t n) { return n / 4 * 3 / 8; }
+
+/* Encode `len` words into `out`, which must hold b64size(len) + 1 chars.
+ * Returns the number of characters written. */
+static size_t b64enc(char *out, const uint64_t w[], size_t len) {
+  size_t n = len * 8, o = 0;
+
+  for (size_t i = 0; i < n; i += 3) {
+    uint32_t group = (uint32_t)byteat(w, i) << 16;
+    if (i + 1 < n) group |= (uint32_t)byteat(w, i + 1) << 8;
+    if (i + 2 < n) group |= byteat(w, i + 2);
+
+    out[o++] = b64[group >> 18 & 63];
+    out[o++] = b64[group >> 12 & 63];
+    out[o++] = i + 1 < n ? b64[group >> 6 & 63] : '=';
+    out[o++] = i + 2 < n ? b64[group & 63] : '=';
+  }
+
+  out[o] = '\0';
+  return o;
+}
+
+/* Value of a base64 character, or -1 if it is not one. */
+static int sextet(char c) {
+  if (c >= 'A' && c <= 'Z') return c - 'A';
+  if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+  if (c >= '0' && c <= '9') return c - '0' + 52;
+  if (c == '+') return 62;
+  if (c == '/') return 63;
+  return -1;
+}
+
+/* Decode `n` characters of `in` into `w`, which must hold b64words(n) words.
+ * Fails on bad characters, misplaced padding, or a length that is not a whole
+ * number of words. */
+static bool b64dec(const char *in, size_t n, uint64_t w[], size_t *len) {
+  if (n % 4 != 0) return false;
+
+  size_t pad = 0;
+  if (n > 0 && in[n - 1] == '=') pad++;
+  if (n > 1 && in[n - 2] == '=') pad++;
+
+  size_t bytes = n / 4 * 3 - pad;
+  if (bytes % 8 != 0) return false;
+
+  memset(w, 0, bytes);
+
+  for (size_t i = 0, k = 0; i < n; i += 4) {
+    uint32_t group = 0;
+
+    for (size_t j = 0; j < 4; j++) {
+      int s = i + j >= n - pad ? 0 : sextet(in[i + j]);
+      if (s < 0) return false;
+      group = group << 6 | s;
+    }
+
+    for (size_t j = 0; j < 3 && k < bytes; j++, k++)
+      w[k / 8] |= (uint64_t)(group >> (16 - 8 * j) & 0xff) << (k % 8 * 8);
+  }
+
+  *len = bytes / 8;
+  return true;
+}
+
+/*
  * choice sequence
  */
 struct tape {
@@ -216,6 +296,17 @@ static uint64_t tchoose(struct tape *t, uint64_t w, uint64_t n) {
   // During generation, len == off, so we increment
   // both together.
   return t->w[t->len++, t->off++] = w;
+}
+
+static void tstream(FILE *stream, const struct tape *t) {
+  char *str = malloc(b64size(t->len) + 1);
+
+  if (!str) die("could not allocate buffer for tape dump");
+
+  b64enc(str, t->w, t->len);
+  fprintf(stream, "%s\n", str);
+
+  free(str);
 }
 
 /*
@@ -397,7 +488,6 @@ static size_t shmsize(size_t capacity) { return TAPE_OFFSET + tsize(capacity); }
 /* Initialize shared memory region. */
 static void *shminit(size_t capacity) {
 
-  // Map shared memory.
   char *shm = mmap(NULL, shmsize(capacity), PROT_READ | PROT_WRITE,
                    MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 
@@ -524,7 +614,7 @@ static enum verdict step(struct trial *tr, int i) {
 
   if (t->overrun) return SKIP;
 
-  return ok ? OK : FAIL;
+  return ok;
 }
 
 /* Run predicate based on seed and iterations, returning on first failure for
@@ -708,25 +798,21 @@ static const char *const colors[] = {[RESET]  = "\033[0m",
 struct printer {
   FILE       *stream;
   bool        single;
+  bool        dump;
+  bool        loaded;
   const char *cmd;
   const char *palette[NCOLORS];
 };
 
-static struct printer pinit(FILE *stream, bool single, const char *cmd) {
+static void pinit(struct printer *pr) {
 
-  struct printer pr = {.stream = stream, .single = single, .cmd = cmd};
-
-  bool        color;
   const char *colorenv = getenv("NO_COLOR");
-  if (colorenv && colorenv[0] != '\0')
-    color = false;
-  else
-    color = isatty(fileno(stream));
 
   for (int i = 0; i < NCOLORS; i++)
-    pr.palette[i] = color ? colors[i] : "";
-
-  return pr;
+    pr->palette[i] =
+        (!colorenv || colorenv[0] == '\0') && isatty(fileno(pr->stream))
+            ? colors[i]
+            : "";
 }
 
 struct result_str {
@@ -828,22 +914,32 @@ static void pstatus(const struct printer *pr, enum verdict v,
 
 static void pprop(const struct printer *pr, const struct invar_property *prop,
                   const struct result *r, const struct stats *s,
-                  const struct notes *n, bool flaky) {
+                  const struct notes *n, const struct tape *t, bool flaky) {
+
+  if (pr->dump) {
+    if (r->v == FAIL && !flaky) tstream(pr->stream, t);
+    return;
+  }
 
   pstatus(pr, r->v, prop->name);
 
   if (r->v == OK) return;
 
-  if (r->v == SKIP) {
-    pdetail(pr, "discards", "%d", s->skipped);
-    return;
-  }
+  if (pr->loaded) {
+    if (r->v == SKIP)
+      pdetail(pr, "tape", "loaded, exhausted at word %zu", t->len);
+    else
+      pdetail(pr, "tape", "loaded");
+  } else {
+    if (r->v == FAIL)
+      pdetail(pr, "seed", "0x%016" PRIx64 ", iteration %d", prop->cfg.seed,
+              s->iter);
+    else {
+      pdetail(pr, "seed", "0x%016" PRIx64, prop->cfg.seed);
 
-  if (r->v == FAIL)
-    pdetail(pr, "seed", "0x%016" PRIx64 ", iteration %d", prop->cfg.seed,
-            s->iter);
-  else
-    pdetail(pr, "seed", "0x%016" PRIx64, prop->cfg.seed);
+      if (r->v == SKIP) pdetail(pr, "discards", "%d", s->skipped);
+    }
+  }
 
   if (flaky) palert(pr, YELLOW, "flaky", "replays did not reproduce");
 
@@ -920,9 +1016,13 @@ static bool cfgvalid(struct invar_config c) {
  */
 
 struct selection {
-  char **patterns;
-  bool   once;
-  int    iteration;
+  char **patterns;  // patterns we are using to filter property
+  bool   once;      // if we are only running one property
+  bool   dump;      // if we are dumping a tape
+  bool   load;      // if we are loading a tape
+  int    iteration; // iteration to run
+
+  const char *tape; // tape passed in via --load
 };
 
 /* Match by globbing the property names. */
@@ -973,6 +1073,9 @@ static int map(const struct invar_property *props, struct invar_property *out,
 struct plan {
   struct invar_specification spec;
 
+  uint64_t *w;
+  size_t    len;
+
   char **patterns;
   int    first;
   int    count;
@@ -982,8 +1085,9 @@ struct plan {
  * of the specification and every selected property, along with the first
  * iteration if applicable. `selection` array must be initialized to n + 1, with
  * n being the amount of properties in the specification. */
-static struct plan plan(const struct invar_specification *spec,
-                        struct invar_config env, struct selection selector,
+static struct plan plan(const struct invar_specification *spec, uint64_t *w,
+                        size_t n, struct invar_config env,
+                        struct selection       selector,
                         struct invar_property *selection) {
   // Construct a specification only consisting of selected properties.
   int selected = map(spec->props, selection, selector);
@@ -1034,6 +1138,9 @@ static struct plan plan(const struct invar_specification *spec,
       .patterns = selector.patterns,
       .first    = first,
       .count    = selected,
+
+      .w   = w,
+      .len = n,
   };
 }
 
@@ -1042,8 +1149,9 @@ static struct plan plan(const struct invar_specification *spec,
  */
 
 /* Check a property and return a verdict. */
-static enum verdict check(const struct invar_property *prop,
-                          const struct printer *pr, int first) {
+static enum verdict check(const struct plan           *manifest,
+                          const struct invar_property *prop,
+                          const struct printer        *pr) {
 
   struct shared *shm = shminit(prop->cfg.capacity);
 
@@ -1054,12 +1162,14 @@ static enum verdict check(const struct invar_property *prop,
       .n    = &shm->n,
       .t    = shmtape(shm),
 
-      .first = first,
+      .first = manifest->first,
   };
 
   tinit(tr.t, prop->cfg.capacity);
 
-  struct result base = execute(run, &tr);
+  if (manifest->w) tload(tr.t, manifest->w, manifest->len);
+
+  struct result base = manifest->w ? execute(replay, &tr) : execute(run, &tr);
 
   bool flaky = false, failure = base.v == FAIL;
   if (failure) {
@@ -1072,7 +1182,7 @@ static enum verdict check(const struct invar_property *prop,
 
   if (failure && !flaky) exhibit(&tr);
 
-  pprop(pr, prop, &base, tr.s, tr.n, flaky);
+  pprop(pr, prop, &base, tr.s, tr.n, tr.t, flaky);
 
   shmfree(shm, prop->cfg.capacity);
 
@@ -1090,7 +1200,7 @@ static int verify(const struct plan *manifest, const struct printer *pr) {
 
   for (const struct invar_property *prop = spec->props; prop->predicate != NULL;
        prop++)
-    ac[check(prop, pr, manifest->first)]++;
+    ac[check(manifest, prop, pr)]++;
 
   psum(pr, ac);
 
@@ -1120,12 +1230,18 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
       "Usage: %s [OPTIONS] [PATTERN...]\n"
       "  -h | --help                 display this message\n"
       "\n"
-      "  -s | --seed <hex>           set seed for specification\n"
+      "  -s | --seed <hex>[:<num>]   set seed for specification, setting a\n"
+      "                              specific iteration requires --once\n"
       "  -t | --trials <num>         set trials for specification\n"
       "  -r | --replays <num>        set replays for specification\n"
       "\n"
       "       --once                 run single property matching a pattern,\n"
       "                              seed is used as given\n"
+      "  -d | --dump                 print choice sequence in base64,\n"
+      "                              requires --once\n"
+      "  -l | --load <base64>        load choice sequence from base64,\n"
+      "                              requires --once, cannot be combined\n"
+      "                              with --seed\n"
       "\n"
       "       --no-fork              do not run in a child process\n",
       cmd);
@@ -1185,13 +1301,16 @@ static void parse(int argc, char *argv[], struct invar_config *env,
       {"seed",    required_argument, NULL, 's'       },
       {"trials",  required_argument, NULL, 't'       },
       {"replays", required_argument, NULL, 'r'       },
+      {"dump",    no_argument,       NULL, 'd'       },
+      {"load",    required_argument, NULL, 'l'       },
       {"once",    no_argument,       NULL, OPT_ONCE  },
       {"no-fork", no_argument,       NULL, OPT_NOFORK},
       {"help",    no_argument,       NULL, 'h'       },
       {NULL,      0,                 NULL, 0         },
   };
 
-  while ((opt = getopt_long(argc, argv, "hs:t:r:", long_options, NULL)) != -1) {
+  while ((opt = getopt_long(argc, argv, "hs:t:r:dl:", long_options, NULL)) !=
+         -1) {
     switch (opt) {
     case OPT_ONCE:
       sel->once = true;
@@ -1224,16 +1343,25 @@ static void parse(int argc, char *argv[], struct invar_config *env,
       uint64_t n = 0;
       if (!uparse(optarg, &n, INT_MAX, 0, 10) || n == 0)
         usage(stderr, argv[0], 2, "invalid trial count: %s", optarg);
-      else
-        env->trials = n;
+
+      env->trials = n;
       break;
 
     case 'r':
       int64_t x = 0;
       if (!iparse(optarg, &x, INT_MIN, INT_MAX, 10) || x < 1)
         usage(stderr, argv[0], 2, "invalid replay count: %s", optarg);
-      else
-        env->replays = x;
+
+      env->replays = x;
+      break;
+
+    case 'd':
+      sel->dump = true;
+      break;
+
+    case 'l':
+      sel->load = true;
+      sel->tape = optarg;
       break;
 
     case '?':
@@ -1249,6 +1377,12 @@ static void parse(int argc, char *argv[], struct invar_config *env,
 
   if (sel->once && argc - optind != 1)
     usage(stderr, argv[0], 2, "--once takes exactly one property name");
+
+  if (!sel->once && (sel->dump || sel->load))
+    usage(stderr, argv[0], 2, "dump/load operations require --once");
+
+  if (env->seed && sel->load)
+    usage(stderr, argv[0], 2, "--load cannot be combined with --seed");
 
   sel->patterns = optind < argc ? &argv[optind] : NULL;
 }
@@ -1289,7 +1423,31 @@ int invar_entry(const struct invar_specification *spec, int argc,
 
   parse(argc, argv, &env, &selector);
 
-  struct printer pr = pinit(stdout, selector.once, argv[0]);
+  struct printer pr = {
+      .stream = stdout,
+      .cmd    = argv[0],
+      .single = selector.once,
+      .dump   = selector.dump,
+      .loaded = selector.load,
+  };
+
+  pinit(&pr);
+
+  // Set up words if loading
+  uint64_t *w      = NULL;
+  size_t    nwords = 0;
+  if (selector.load) {
+    if (selector.tape[0] == '\0')
+      usage(stderr, argv[0], 2, "load with no tape");
+
+    size_t n = strlen(selector.tape);
+    nwords   = b64words(n);
+    w        = malloc(sizeof(uint64_t) * nwords);
+    if (!w) die("could not allocate words buffer");
+
+    if (!b64dec(selector.tape, n, w, &nwords))
+      usage(stderr, argv[0], 2, "bad base64 string");
+  }
 
   // Check if any patterns do not match any property names and error out.
   const char *unseen = unmatched(spec, selector);
@@ -1298,11 +1456,18 @@ int invar_entry(const struct invar_specification *spec, int argc,
 
   struct invar_property selection[size + 1] = {};
 
-  const struct plan manifest = plan(spec, env, selector, selection);
+  const struct plan manifest = plan(spec, w, nwords, env, selector, selection);
 
   if (selector.once && manifest.count != 1)
     usage(stderr, argv[0], 2, "'%s' matched %d properties",
           selector.patterns[0], manifest.count);
 
-  return verify(&manifest, &pr);
+  if (selector.load && nwords > selection[0].cfg.capacity)
+    usage(stderr, argv[0], 2, "loaded tape larger than capacity");
+
+  int o = verify(&manifest, &pr);
+
+  free(manifest.w);
+
+  return o;
 }
