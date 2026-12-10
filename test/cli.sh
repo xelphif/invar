@@ -133,6 +133,21 @@ shows "'insert_*' matched 3 properties" "$B/bst" --once 'insert_*'
 shows "signal:   Aborted" "$B/failures" -s 0x1234
 shows "exited:   predicate exited early with code 0" "$B/failures" -s 0x1234
 
+# once rerun
+
+shows "a = 11" "$B/failures" --once dependent_word
+hides "rerun:" "$B/failures" --once dependent_word
+
+# counterexample values
+
+shows "a = 10" "$B/failures" --once two_relevant_words -s 0x1234
+shows "b = 100" "$B/failures" --once two_relevant_words -s 0x1234
+shows "a = 11" "$B/failures" --once irrelevant_word -s 0x1234
+shows "b = 0" "$B/failures" --once irrelevant_word -s 0x1234
+shows "a = 11" "$B/failures" --once dependent_word -s 0x1234
+shows "b = 0" "$B/failures" --once dependent_word -s 0x1234
+shows "n = 1, a = 251" "$B/failures" --once cut_list -s 0x1234
+
 if [ "$fail" = 0 ]; then
   echo "cli: $cases cases passed"
 else
