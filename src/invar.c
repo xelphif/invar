@@ -32,6 +32,8 @@
 #define PROP_DEFAULT_TRIALS  100
 #define PROP_DEFAULT_REPLAYS 10
 
+#define NOTES_LEN 4096
+
 /*
  * utilities
  */
@@ -252,15 +254,16 @@ static void unwind(struct scope s) {
   }
 }
 
-struct printer {
-  bool print;
-  int  count;
+struct notes {
+  size_t len;
+  bool   truncated;
+  char   buf[NOTES_LEN];
 };
 
 struct invar_context {
-  struct tape   *t;
-  struct scope   s;
-  struct printer pr;
+  struct tape  *t;
+  struct notes *n;
+  struct scope  s;
 };
 
 /* Public context wrapper for scope's defer function */
@@ -310,22 +313,31 @@ int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max) {
 /* Display 'note' calls, which display counterexamples after shrinking. */
 [[gnu::format(printf, 2, 3)]]
 void invar_note(struct invar_context *ctx, const char *fmt, ...) {
-  struct printer *pr = &ctx->pr;
+  struct notes *notes = ctx->n;
 
-  if (!pr->print) return;
-
-  if (!pr->count++) printf("       counterexample:\n");
+  if (!notes || notes->truncated) return;
 
   va_list args;
   va_start(args, fmt);
-
-  printf("       |  ");
-  vprintf(fmt, args);
-  printf("\n");
-
+  int bytes =
+      vsnprintf(notes->buf + notes->len, NOTES_LEN - notes->len, fmt, args);
   va_end(args);
 
-  fflush(stdout);
+  if (bytes < 0) die("error printing to notes buffer");
+
+  // If we overflow the buffer, we try to only keep complete lines so we set the
+  // terminator back to its original position and set the truncated flag.
+  if (notes->len + bytes + 2 > NOTES_LEN) {
+    notes->buf[notes->len] = '\0';
+    notes->truncated       = true;
+    return;
+  }
+
+  // vsnprintf will append its own NUL terminator, so we must append a new line
+  // and then a null terminator.
+  notes->len += bytes;
+  notes->buf[notes->len++] = '\n';
+  notes->buf[notes->len]   = '\0';
 }
 
 /*
@@ -365,6 +377,7 @@ struct stats {
 struct shared {
   struct result r;
   struct stats  s;
+  struct notes  n;
 };
 
 /* Byte offset of the tape in the shared region: the shared struct's size
@@ -403,12 +416,13 @@ struct trial {
   struct tape   *t;
   struct result *r;
   struct stats  *s;
+  struct notes  *n;
+
+  bool exhibit;
 
   int first;
 
   const struct invar_property *prop;
-
-  bool exhibit; // replay with notes displayed
 };
 
 typedef enum verdict (*trial_fn)(struct trial *);
@@ -475,7 +489,10 @@ static struct result execute(trial_fn fn, struct trial *tr) {
 static bool attempt(struct trial *tr) {
   const struct invar_property *prop = tr->prop;
 
-  struct invar_context ctx = {.t = tr->t, .pr = {.print = tr->exhibit}};
+  struct invar_context ctx = {
+      .t = tr->t,
+      .n = tr->exhibit ? tr->n : NULL,
+  };
 
   // Set timeout if configured for property.
   if (prop->cfg.timeout) alarm(prop->cfg.timeout);
@@ -538,6 +555,10 @@ static enum verdict replay(struct trial *tr) {
 static void exhibit(struct trial *tr) {
   struct trial loud = *tr;
   loud.exhibit      = true;
+  loud.n->len       = 0;
+  loud.n->buf[0]    = '\0';
+  loud.n->truncated = false;
+
   execute(replay, &loud);
 }
 
@@ -737,7 +758,7 @@ static void hprint(const struct reporter            *reporter,
 
 static void rprint(const struct reporter       *reporter,
                    const struct invar_property *prop, const struct result *r,
-                   const struct stats *s, bool flaky) {
+                   const struct stats *s, const struct notes *n, bool flaky) {
 
   fprintf(reporter->stream, "  %s%-4s%s %s%s%s\n",
           reporter->palette[result_str[r->v].c], result_str[r->v].str,
@@ -774,7 +795,20 @@ static void rprint(const struct reporter       *reporter,
             "returned; see stderr\n",
             reporter->palette[RED], reporter->palette[RESET]);
 
-  if (reporter->single || flaky || r->v != FAIL) return;
+  if (flaky) return;
+
+  if (n->len > 0) fprintf(reporter->stream, "       counterexample:\n");
+
+  const char *p = n->buf;
+  while (*p != '\0') {
+    const char *q = strchr(p, '\n');
+    fprintf(reporter->stream, "       |  %.*s", (int)(q - p) + 1, p);
+    p = q + 1;
+  }
+
+  if (n->truncated) fprintf(reporter->stream, "       |  ...\n");
+
+  if (reporter->single || r->v != FAIL) return;
 
   fprintf(reporter->stream,
           "       rerun:    %s --once %s -s 0x%016" PRIx64 ":%d\n",
@@ -967,6 +1001,7 @@ static enum verdict check(const struct invar_property *prop,
       .prop = prop,
       .r    = &shm->r,
       .s    = &shm->s,
+      .n    = &shm->n,
       .t    = shmtape(shm),
 
       .first = first,
@@ -985,9 +1020,9 @@ static enum verdict check(const struct invar_property *prop,
     if (!flaky && prop->cfg.replays > 0) shrink(&tr, base);
   }
 
-  rprint(reporter, prop, &base, tr.s, flaky);
-
   if (failure && !flaky) exhibit(&tr);
+
+  rprint(reporter, prop, &base, tr.s, tr.n, flaky);
 
   shmfree(shm, prop->cfg.capacity);
 
