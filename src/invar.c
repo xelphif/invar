@@ -695,11 +695,11 @@ enum color {
   NCOLORS,
 };
 
-static const char *colors[] = {[RESET]  = "\033[0m",
-                               [BOLD]   = "\033[1m",
-                               [RED]    = "\033[1;31m",
-                               [GREEN]  = "\033[1;32m",
-                               [YELLOW] = "\033[1;33m"};
+static const char *const colors[] = {[RESET]  = "\033[0m",
+                                     [BOLD]   = "\033[1m",
+                                     [RED]    = "\033[1;31m",
+                                     [GREEN]  = "\033[1;32m",
+                                     [YELLOW] = "\033[1;33m"};
 
 struct printer {
   FILE       *stream;
@@ -730,27 +730,31 @@ struct result_str {
   enum color  c;
 };
 
-static struct result_str result_str[] = {
+static const struct result_str result_str[] = {
     [FAIL] = {"FAIL", RED   },
     [OK]   = {"OK",   GREEN },
     [SKIP] = {"SKIP", YELLOW},
     [ERR]  = {"ERR",  RED   },
 };
 
-#define LABEL_WIDTH  10
-#define INDENT_WIDTH 5
+constexpr int STATUS_INDENT = 2;
+constexpr int VERDICT_WIDTH = 4; // length of the longest verdict string
+constexpr int BODY_COLUMN   = STATUS_INDENT + VERDICT_WIDTH + 1;
+constexpr int DETAIL_INDENT = BODY_COLUMN - 2;
+constexpr int LABEL_WIDTH   = 10;
+
 [[gnu::format(printf, 5, 6)]]
 static void pfield(const struct printer *pr, char mark, enum color c,
                    const char *label, const char *fmt, ...) {
-  fprintf(pr->stream, "%*s", INDENT_WIDTH, "");
+  fprintf(pr->stream, "%*s", DETAIL_INDENT, "");
 
-  if (mark != ' ') fprintf(pr->stream, "%s", pr->palette[c]);
+  if (mark != ' ') fputs(pr->palette[c], pr->stream);
 
-  fprintf(pr->stream, "%c", mark);
+  fputc(mark, pr->stream);
 
-  if (mark != ' ') fprintf(pr->stream, "%s", pr->palette[RESET]);
+  if (mark != ' ') fputs(pr->palette[RESET], pr->stream);
 
-  fprintf(pr->stream, " ");
+  fputc(' ', pr->stream);
 
   int written = fprintf(pr->stream, "%s:", label);
   int padding = LABEL_WIDTH - written < 1 ? 1 : LABEL_WIDTH - written;
@@ -761,7 +765,7 @@ static void pfield(const struct printer *pr, char mark, enum color c,
   vfprintf(pr->stream, fmt, args);
   va_end(args);
 
-  fprintf(pr->stream, "\n");
+  fputc('\n', pr->stream);
 }
 
 #define pdetail(printer, label, fmt, ...) \
@@ -793,16 +797,16 @@ static void phead(const struct printer             *pr,
 static void pnotes(const struct printer *pr, const struct notes *n) {
 
   if (n->len > 0 || n->truncated)
-    fprintf(pr->stream, "%*scounterexample:\n", INDENT_WIDTH + 2, "");
+    fprintf(pr->stream, "%*scounterexample:\n", BODY_COLUMN, "");
 
   const char *p = n->buf;
   while (*p != '\0') {
     const char *q = strchr(p, '\n');
-    fprintf(pr->stream, "       |  %.*s", (int)(q - p) + 1, p);
+    fprintf(pr->stream, "%*s|  %.*s", BODY_COLUMN, "", (int)(q - p) + 1, p);
     p = q + 1;
   }
 
-  if (n->truncated) fprintf(pr->stream, "       |  ...\n");
+  if (n->truncated) fprintf(pr->stream, "%*s|  ...\n", BODY_COLUMN, "");
 }
 
 static void pstatus(const struct printer *pr, enum verdict v,
@@ -810,9 +814,10 @@ static void pstatus(const struct printer *pr, enum verdict v,
   const char *accent = pr->palette[result_str[v].c];
   const char *str    = result_str[v].str;
 
-  fprintf(pr->stream, "%*s", 2, "");
+  fprintf(pr->stream, "%*s", STATUS_INDENT, "");
 
-  fprintf(pr->stream, "%s%-4s%s ", accent, str, pr->palette[RESET]);
+  fprintf(pr->stream, "%s%-*s%s ", accent, VERDICT_WIDTH, str,
+          pr->palette[RESET]);
 
   fprintf(pr->stream, "%s%s%s\n", pr->palette[BOLD], name, pr->palette[RESET]);
 }
@@ -865,8 +870,8 @@ static void psum(const struct printer *pr, int ac[ERR + 1]) {
   int skipped = ac[SKIP];
   int errors  = ac[ERR];
 
-  fprintf(pr->stream, "\n  %d passed, %d failed, %d skipped", passed, failed,
-          skipped);
+  fprintf(pr->stream, "\n%*s%d passed, %d failed, %d skipped", STATUS_INDENT,
+          "", passed, failed, skipped);
 
   if (errors) fprintf(pr->stream, ", %d errored", errors);
 
