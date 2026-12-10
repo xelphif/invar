@@ -66,14 +66,14 @@ expect 2 "$B/bst" typo
 expect 2 "$B/bst" insert_valid delte
 
 # The header reports the run's seed.
-shows "seed 0x0000000000000abc" "$B/bst" -t 5 -s 0xabc 'insert_*'
-hides "seed 0x0000000000000000" "$B/bst" -t 5
+shows "seed: 0x0000000000000abc" "$B/bst" -t 5 -s 0xabc 'insert_*'
+hides "seed: 0x0000000000000000" "$B/bst" -t 5
 
 # A plain run starts at iteration 0 and never reports the -1 sentinel.
 shows "iteration 0" "$B/failures" -s 0x1234
 hides "iteration -1" "$B/failures" -s 0x1234
 
-shows "SKIP must_give_up -- gave up after 100" "$B/failures" -s 0x1234
+shows "discards: 100" "$B/failures" -s 0x1234
 shows "flaky" "$B/failures" -s 0x1234
 
 # once 
@@ -95,8 +95,8 @@ expect 0 "$B/failures" -s 0xdeadbeef:0 --once cut_list
 expect 0 "$B/failures" --once cut_list -s 0xdeadbeef:0
 
 # :n runs exactly one trial, even when -t asks for more.
-shows "gave up after 1 discards" "$B/failures" --once must_give_up -s 0x1:5
-shows "gave up after 1 discards" "$B/failures" --once must_give_up -s 0x1:5 -t 50
+shows "discards: 1" "$B/failures" --once must_give_up -s 0x1:5
+shows "discards: 1" "$B/failures" --once must_give_up -s 0x1:5 -t 50
 
 # reproduce round trip 
 
@@ -130,8 +130,8 @@ shows "'insert_*' matched 3 properties" "$B/bst" --once 'insert_*'
 
 # process ending classification
 
-shows "signal:  Aborted" "$B/failures" -s 0x1234
-shows "exited:  predicate exited early with code 0" "$B/failures" -s 0x1234
+shows "signal:   Aborted" "$B/failures" -s 0x1234
+shows "exited:   predicate exited early with code 0" "$B/failures" -s 0x1234
 
 if [ "$fail" = 0 ]; then
   echo "cli: $cases cases passed"
