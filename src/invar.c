@@ -707,50 +707,58 @@ static struct result_str result_str[] = {
 
 static void hprint(const struct invar_specification *spec, char **patterns) {
 
-  printf("Verifying '%s%s%s' specification with seed 0x%016" PRIx64,
-         strcolor(BOLD), spec->name, strcolor(RESET), spec->cfg.seed);
+  printf("Verifying '%s%s%s' (seed: 0x%016" PRIx64, strcolor(BOLD), spec->name,
+         strcolor(RESET), spec->cfg.seed);
 
   if (patterns) {
-    printf(" (patterns: ");
+    printf(", patterns: ");
     char **pattern;
     for (pattern = patterns; *(pattern + 1); pattern++)
       printf("%s, ", *pattern);
-    printf("%s)", *pattern);
+    printf("%s", *pattern);
   }
 
-  printf("\n");
+  printf(")\n");
 }
 
 static void rprint(const struct invar_property *prop, const struct result *r,
                    const struct stats *s, bool flaky) {
 
-  printf("  %s%-4s%s %s%s%s", strcolor(result_str[r->v].c),
+  printf("  %s%-4s%s %s%s%s\n", strcolor(result_str[r->v].c),
          result_str[r->v].str, strcolor(RESET), strcolor(BOLD), prop->name,
          strcolor(RESET));
 
-  if (r->v == SKIP) printf(" -- gave up after %d discards", s->skipped);
-  if (flaky) printf(" (%sflaky%s)", strcolor(YELLOW), strcolor(RESET));
+  if (r->v == OK) return;
 
-  printf("\n");
+  if (r->v == SKIP) {
+    printf("       discards: %d\n", s->skipped);
+    return;
+  }
 
-  if (r->v == OK || r->v == SKIP) return;
-
-  printf("       seed:    0x%016" PRIx64, prop->cfg.seed);
-
+  printf("       seed:     0x%016" PRIx64, prop->cfg.seed);
   if (r->v == FAIL) printf(", iteration %d", s->iter);
-
   printf("\n");
+
+  if (flaky)
+    printf("     %s!%s flaky:    replays did not reproduce\n", strcolor(YELLOW),
+           strcolor(RESET));
 
   if (r->e == SIGNALED)
-    printf("     %s!%s signal:  %s\n", strcolor(RED), strcolor(RESET),
+    printf("     %s!%s signal:   %s\n", strcolor(RED), strcolor(RESET),
            strsignal(r->code));
   else if (r->e == EXITED)
-    printf("     %s!%s exited:  predicate exited early with code %d\n",
+    printf("     %s!%s exited:   predicate exited early with code %d\n",
            strcolor(YELLOW), strcolor(RESET), r->code);
   else if (r->v == ERR)
-    printf("     %s!%s err:     child exited abnormally after the predicate "
+    printf("     %s!%s err:      child exited abnormally after the predicate "
            "returned; see stderr\n",
            strcolor(RED), strcolor(RESET));
+}
+
+static void cmdprint(const struct invar_property *prop, const struct stats *s,
+                     const char *cmd) {
+  printf("       rerun:    %s --once %s -s 0x%016" PRIx64 ":%d\n", cmd,
+         prop->name, prop->cfg.seed, s->iter);
 }
 
 static void sumprint(int ac[ERR + 1]) {
@@ -759,17 +767,11 @@ static void sumprint(int ac[ERR + 1]) {
   int skipped = ac[SKIP];
   int errors  = ac[ERR];
 
-  printf("\n"
-         "  %s**** summary%s\n"
-         "       passed:  %d\n"
-         "       failed:  %d\n"
-         "       skipped: %d\n",
-         strcolor(BOLD), strcolor(RESET), passed, failed, skipped);
+  printf("\n  %d passed, %d failed, %d skipped", passed, failed, skipped);
 
-  if (errors)
-    printf("     %s!%s errors:  %d\n", strcolor(RED), strcolor(RESET), errors);
+  if (errors) printf(", %d errored", errors);
 
-  printf("       total:   %d\n", passed + failed + skipped + errors);
+  printf(" (%d properties)\n", passed + failed + skipped + errors);
 }
 
 /*
