@@ -254,6 +254,9 @@ static void unwind(struct scope s) {
   }
 }
 
+/* Holds buffer for `invar_note` calls. buf[len] = '\0', and the buffer only
+ * holds full lines (terminated with newline). Truncated means at least one line
+ * was dropped due to overflow. */
 struct notes {
   size_t len;
   bool   truncated;
@@ -310,7 +313,8 @@ int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max) {
   return (int64_t)((uint64_t)min + draw(ctx->t, (uint64_t)max - (uint64_t)min));
 }
 
-/* Display 'note' calls, which display counterexamples after shrinking. */
+/* Record 'note' calls into notes buffer in shared memory, which display
+ * counterexamples after shrinking. */
 [[gnu::format(printf, 2, 3)]]
 void invar_note(struct invar_context *ctx, const char *fmt, ...) {
   struct notes *notes = ctx->n;
@@ -551,7 +555,7 @@ static enum verdict replay(struct trial *tr) {
   return t->overrun ? SKIP : ok;
 }
 
-/* Replay tape and print `note` statements */
+/* Replay tape and record `note` statements to buffer. */
 static void exhibit(struct trial *tr) {
   struct trial loud = *tr;
   loud.exhibit      = true;

@@ -8,7 +8,7 @@
 /*
  * configuration
  *   seed:       use a specific seed value
- *   iterations: the amount of trials to attempt for a given property
+ *   trials:     the amount of trials to attempt for a given property
  *   replays:    amount of replays to test determinism, setting this to -1
  *               disables determinism test and shrinking.
  *   capacity:   maximum words a tape can record
@@ -37,7 +37,7 @@ struct invar_config {
 
 struct invar_context;
 
-/* Prints only during the final counterexample replay. */
+/* Writes notes to shared memory only during the final counterexample replay. */
 [[gnu::format(printf, 2, 3)]]
 void invar_note(struct invar_context *ctx, const char *fmt, ...);
 
