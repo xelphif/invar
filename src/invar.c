@@ -779,10 +779,12 @@ static void phead(const struct printer             *pr,
 
   if (patterns) {
     fprintf(pr->stream, ", patterns: ");
-    char **pattern;
-    for (pattern = patterns; *(pattern + 1); pattern++)
-      fprintf(pr->stream, "%s, ", *pattern);
-    fprintf(pr->stream, "%s", *pattern);
+
+    const char *sep = "";
+    for (char **pattern = patterns; *pattern; pattern++) {
+      fprintf(pr->stream, "%s%s", sep, *pattern);
+      sep = ", ";
+    }
   }
 
   fprintf(pr->stream, ")\n");
