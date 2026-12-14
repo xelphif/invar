@@ -1167,20 +1167,25 @@ static enum verdict check(const struct plan           *manifest,
 
   tinit(tr.t, prop->cfg.capacity);
 
-  if (manifest->w) tload(tr.t, manifest->w, manifest->len);
+  struct result base;
+  if (manifest->w) {
+    tload(tr.t, manifest->w, manifest->len);
+    base = execute(replay, &tr);
+  } else
+    base = execute(run, &tr);
 
-  struct result base = manifest->w ? execute(replay, &tr) : execute(run, &tr);
-
-  bool flaky = false, failure = base.v == FAIL;
-  if (failure) {
+  bool flaky = false;
+  if (base.v == FAIL) {
     flaky = isflaky(&tr, base);
 
     // If we don't have replays, we don't shrink since we cannot verify if the
     // predicate is flaky.
-    if (!flaky && prop->cfg.replays > 0) shrink(&tr, base);
-  }
+    if (!flaky) {
+      if (prop->cfg.replays > 0) shrink(&tr, base);
 
-  if (failure && !flaky) exhibit(&tr);
+      exhibit(&tr);
+    }
+  }
 
   pprop(pr, prop, &base, tr.s, tr.n, tr.t, flaky);
 
