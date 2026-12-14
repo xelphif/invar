@@ -3,7 +3,7 @@
 # cli.sh - end-to-end tests for invar 
 #
 # Runs the example binaries and checks exit codes and output. Covers argument
-# parsing, pattern selection, --once, SEED:ITER, and the reproduce round trip
+# parsing, pattern selection, single selections, SEED:ITER, and the reproduce round trip
 # (a printed seed and iteration lead back to the same counterexample).
 #
 # usage: test/cli.sh [bindir]      (default: bin)
@@ -98,18 +98,22 @@ shows "iteration 32" "$B/failures" cut_list -s 0xdeadbeef:32
 
 expect 2 "$B/bst" -s 0
 expect 2 "$B/failures" -s xyz
-expect 2 "$B/bst" --once insert_find -s 0x10:
-expect 2 "$B/bst" --once insert_find -s 0x10:-1
-expect 2 "$B/failures" --once cut_list -s 0x1:abc
+expect 2 "$B/bst" insert_find -s 0x10:
+expect 2 "$B/bst" insert_find -s 0x10:-1
+expect 2 "$B/failures" cut_list -s 0x1:abc
 expect 2 "$B/bst" -t 0
 expect 2 "$B/bst" -t 300abc
 expect 2 "$B/bst" -r 0
 expect 2 "$B/bst" -r abc
 
+# globbing
+expect 2 "$B/failures" foobar*
+shows "no properties match" "$B/failures" foobar*
+
 # process ending classification
 
-shows "signal:   Aborted" "$B/failures" -s 0x1234
-shows "exited:   predicate exited early with code 0" "$B/failures" -s 0x1234
+shows "signal!: Aborted" "$B/failures" -s 0x1234
+shows "exited!: predicate exited early with code 0" "$B/failures" -s 0x1234
 
 # single rerun
 

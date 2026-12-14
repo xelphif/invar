@@ -795,20 +795,12 @@ static const char *result_str[] = {
     [ERR]  = "ERR",
 };
 
-constexpr int STATUS_INDENT = 2;
-constexpr int VERDICT_WIDTH = 4; // length of the longest verdict string
-constexpr int BODY_COLUMN   = STATUS_INDENT + VERDICT_WIDTH + 1;
-constexpr int DETAIL_INDENT = BODY_COLUMN - 2;
-constexpr int LABEL_WIDTH   = 10;
+#define INDENT 4
 
 [[gnu::format(printf, 4, 5)]]
-static void pfield(const struct printer *pr, char mark, const char *label,
+static void pfield(const struct printer *pr, char *mark, const char *label,
                    const char *fmt, ...) {
-  fprintf(pr->stream, "%*s%c ", DETAIL_INDENT, "", mark);
-
-  int written = fprintf(pr->stream, "%s:", label);
-  int padding = LABEL_WIDTH - written < 1 ? 1 : LABEL_WIDTH - written;
-  fprintf(pr->stream, "%*s", padding, "");
+  fprintf(pr->stream, "%*s%s%s: ", INDENT + 1, "", label, mark);
 
   va_list args;
   va_start(args, fmt);
@@ -819,10 +811,10 @@ static void pfield(const struct printer *pr, char mark, const char *label,
 }
 
 #define pdetail(printer, label, fmt, ...) \
-  pfield(printer, ' ', label, fmt __VA_OPT__(, ) __VA_ARGS__)
+  pfield(printer, "", label, fmt __VA_OPT__(, ) __VA_ARGS__)
 
-#define palert(printer, c, label, fmt, ...) \
-  pfield(printer, '!', label, fmt __VA_OPT__(, ) __VA_ARGS__)
+#define palert(printer, label, fmt, ...) \
+  pfield(printer, "!", label, fmt __VA_OPT__(, ) __VA_ARGS__)
 
 static void phead(const struct printer             *pr,
                   const struct invar_specification *spec, char **patterns) {
@@ -846,24 +838,20 @@ static void phead(const struct printer             *pr,
 
 static void pnotes(const struct printer *pr, const struct notes *n) {
 
-  if (n->len > 0 || n->truncated)
-    fprintf(pr->stream, "%*scounterexample:\n", BODY_COLUMN, "");
-
   const char *p = n->buf;
   while (*p != '\0') {
     const char *q = strchr(p, '\n');
-    fprintf(pr->stream, "%*s|  %.*s", BODY_COLUMN, "", (int)(q - p) + 1, p);
+    fprintf(pr->stream, "%*s|  %.*s", INDENT + 1, "", (int)(q - p) + 1, p);
     p = q + 1;
   }
 
-  if (n->truncated) fprintf(pr->stream, "%*s|  ...\n", BODY_COLUMN, "");
+  if (n->truncated) fprintf(pr->stream, "%*s|  ...\n", INDENT + 1, "");
 }
 
 static void pstatus(const struct printer *pr, enum verdict v,
                     const char *name) {
   const char *str = result_str[v];
-  fprintf(pr->stream, "%*s%-*s %s\n", STATUS_INDENT, "", VERDICT_WIDTH, str,
-          name);
+  fprintf(pr->stream, "%-*s %s\n", INDENT, str, name);
 }
 
 static void pprop(const struct printer *pr, const struct invar_property *prop,
@@ -895,15 +883,14 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
     }
   }
 
-  if (flaky) palert(pr, YELLOW, "flaky", "replays did not reproduce");
+  if (flaky) palert(pr, "flaky", "replays did not reproduce");
 
   if (r->e == SIGNALED)
-    palert(pr, RED, "signal", "%s", strsignal(r->code));
+    palert(pr, "signal", "%s", strsignal(r->code));
   else if (r->e == EXITED)
-    palert(pr, YELLOW, "exited", "predicate exited early with code %d",
-           r->code);
+    palert(pr, "exited", "predicate exited early with code %d", r->code);
   else if (r->v == ERR)
-    palert(pr, RED, "err",
+    palert(pr, "err",
            "child exited abnormally after the predicate returned; see stderr");
 
   if (flaky) return;
@@ -924,8 +911,8 @@ static void psum(const struct printer *pr, int ac[ERR + 1]) {
   int skipped = ac[SKIP];
   int errors  = ac[ERR];
 
-  fprintf(pr->stream, "\n%*s%d passed, %d failed, %d skipped", STATUS_INDENT,
-          "", passed, failed, skipped);
+  fprintf(pr->stream, "\n%d passed, %d failed, %d skipped", passed, failed,
+          skipped);
 
   if (errors) fprintf(pr->stream, ", %d errored", errors);
 
