@@ -441,16 +441,14 @@ struct result {
    * initial state for run. */
   enum ending { PENDING, RETURNED, EXITED, SIGNALED } e;
   int code; // Exit or signal code depending on the value of `e`.
+
+  int iter;    // Index of the current iteration.
+  int skipped; // Counts the amount of discarded trials.
 };
 
 static bool resultcmp(struct result a, struct result b) {
   return (a.v == b.v) && (a.e == b.e) && (a.code == b.code);
 }
-
-struct stats {
-  int iter;    // Index of the current iteration.
-  int skipped; // Counts the amount of discarded trials.
-};
 
 /*
  * shared memory
@@ -458,7 +456,6 @@ struct stats {
 
 struct shared {
   struct result r;
-  struct stats  s;
   struct notes  n;
   struct tape   t;
 
@@ -493,7 +490,6 @@ static void shmfree(void *shm, size_t capacity) {
 struct trial {
   struct tape   *t;
   struct result *r;
-  struct stats  *s;
   struct notes  *n;
 
   bool exhibit;
@@ -591,7 +587,7 @@ static enum verdict step(struct trial *tr, int i) {
   struct tape                 *t    = tr->t;
 
   // Record iteration before execution for crash reporting.
-  tr->s->iter = i;
+  tr->r->iter = i;
   tseed(t, mix(prop->cfg.seed, i));
 
   bool ok = attempt(tr);
@@ -605,13 +601,13 @@ static enum verdict step(struct trial *tr, int i) {
  * potential shrinking. */
 static enum verdict run(struct trial *tr) {
   const struct invar_property *prop = tr->prop;
-  struct stats                *s    = tr->s;
+  struct result               *r    = tr->r;
 
   for (int i = tr->first, passed = 0; passed < prop->cfg.trials; i++) {
     enum verdict v = step(tr, i);
 
     // If we discard too many trials, we give up on the property.
-    if (v == SKIP && ++s->skipped == prop->cfg.trials) return SKIP;
+    if (v == SKIP && ++r->skipped == prop->cfg.trials) return SKIP;
     if (v == FAIL) return FAIL;
     if (v == OK) passed++;
   }
@@ -840,8 +836,8 @@ static void pstatus(const struct printer *pr, enum verdict v,
 }
 
 static void pprop(const struct printer *pr, const struct invar_property *prop,
-                  const struct result *r, const struct stats *s,
-                  const struct notes *n, const struct tape *t, bool flaky) {
+                  const struct result *r, const struct notes *n,
+                  const struct tape *t, bool flaky) {
 
   if (pr->dump) {
     if (r->v == FAIL && !flaky) tstream(pr->stream, t);
@@ -860,11 +856,11 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
   } else {
     if (r->v == FAIL)
       pdetail(pr, "seed", "0x%016" PRIx64 ", iteration %d", prop->cfg.seed,
-              s->iter);
+              r->iter);
     else {
       pdetail(pr, "seed", "0x%016" PRIx64, prop->cfg.seed);
 
-      if (r->v == SKIP) pdetail(pr, "discards", "%d", s->skipped);
+      if (r->v == SKIP) pdetail(pr, "discards", "%d", r->skipped);
     }
   }
 
@@ -885,7 +881,7 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
   if (pr->single || r->v != FAIL) return;
 
   pdetail(pr, "rerun", "%s %s -s 0x%016" PRIx64 ":%d", pr->cmd, prop->name,
-          prop->cfg.seed, s->iter);
+          prop->cfg.seed, r->iter);
 }
 
 static void psum(const struct printer *pr, int ac[ERR + 1]) {
@@ -1074,7 +1070,6 @@ static enum verdict check(const struct plan           *manifest,
   struct trial tr = {
       .prop = prop,
       .r    = &shm->r,
-      .s    = &shm->s,
       .n    = &shm->n,
       .t    = &shm->t,
 
@@ -1103,7 +1098,7 @@ static enum verdict check(const struct plan           *manifest,
     }
   }
 
-  pprop(pr, prop, &base, tr.s, tr.n, tr.t, flaky);
+  pprop(pr, prop, &base, tr.n, tr.t, flaky);
 
   shmfree(shm, prop->cfg.capacity);
 
