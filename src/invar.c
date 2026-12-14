@@ -492,7 +492,7 @@ struct trial {
 
   bool exhibit;
 
-  int first;
+  uint64_t first;
 
   const struct invar_property *prop;
 };
@@ -1001,9 +1001,8 @@ struct plan {
   uint64_t *w;
   size_t    len;
 
-  char **patterns;
-  int    first;
-  int    count;
+  char   **patterns;
+  uint64_t first;
 };
 
 /* Compute the manifest for the run. The manifest is the effective configuration
@@ -1051,7 +1050,6 @@ static struct plan plan(const struct invar_specification *spec, uint64_t *w,
       .spec     = effective,
       .patterns = selector.patterns,
       .first    = selector.first,
-      .count    = selected,
 
       .w   = w,
       .len = n,
