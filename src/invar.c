@@ -185,30 +185,17 @@ struct tape {
   bool overrun; /* tape exceeded flag */
   bool replay;  /* replay flag */
 
-  uint64_t seed; /* seed for the current generation run */
-  uint64_t w[];
+  uint64_t  seed; /* seed for the current generation run */
+  uint64_t *w;
 };
 
-static void tinit(struct tape *t, size_t capacity) {
-  *t     = (struct tape){0};
-  t->cap = capacity;
-}
-
-static size_t tsize(size_t cap) {
-  return offsetof(struct tape, w) + cap * sizeof(uint64_t);
-}
-
-static struct tape *talloc(size_t capacity) {
-  struct tape *t = malloc(tsize(capacity));
-
-  if (!t) die("failed to allocate tape");
-
-  tinit(t, capacity);
+static struct tape tinit(size_t capacity, uint64_t *w) {
+  struct tape t = {0};
+  t.cap         = capacity;
+  t.w           = w;
 
   return t;
 }
-
-static void tfree(struct tape *t) { free(t); }
 
 /* Rewind tape for replays without affecting the length. */
 static void trewind(struct tape *t) {
@@ -473,17 +460,14 @@ struct shared {
   struct result r;
   struct stats  s;
   struct notes  n;
+  struct tape   t;
+
+  uint64_t w[];
 };
 
-/* Byte offset of the tape in the shared region: the shared struct's size
- * rounded up to the tape's alignment. */
-constexpr size_t TAPE_OFFSET =
-    (sizeof(struct shared) + alignof(struct tape) - 1) / alignof(struct tape) *
-    alignof(struct tape);
-
-static void *shmtape(void *shm) { return ((char *)shm + TAPE_OFFSET); }
-
-static size_t shmsize(size_t capacity) { return TAPE_OFFSET + tsize(capacity); }
+static size_t shmsize(size_t capacity) {
+  return sizeof(struct shared) + sizeof(uint64_t) * capacity;
+}
 
 /* Initialize shared memory region. */
 static void *shminit(size_t capacity) {
@@ -761,19 +745,20 @@ static bool reduce(struct trial *tr, struct tape *interesting,
 static void shrink(struct trial *tr, struct result base) {
   struct tape *t = tr->t;
 
-  struct tape *interesting = talloc(t->len);
-  tload(interesting, t->w, t->len);
+  uint64_t   *w           = malloc(sizeof(uint64_t) * t->len);
+  struct tape interesting = tinit(t->len, w);
+  tload(&interesting, t->w, t->len);
 
   bool shrunk;
   do {
-    shrunk = delete(tr, interesting, base);
-    shrunk |= zero(tr, interesting, base);
-    shrunk |= reduce(tr, interesting, base);
+    shrunk = delete(tr, &interesting, base);
+    shrunk |= zero(tr, &interesting, base);
+    shrunk |= reduce(tr, &interesting, base);
   } while (shrunk);
 
-  tload(t, interesting->w, interesting->len);
+  tload(t, interesting.w, interesting.len);
 
-  tfree(interesting);
+  free(w);
 }
 
 /*
@@ -1091,12 +1076,12 @@ static enum verdict check(const struct plan           *manifest,
       .r    = &shm->r,
       .s    = &shm->s,
       .n    = &shm->n,
-      .t    = shmtape(shm),
+      .t    = &shm->t,
 
       .first = manifest->first,
   };
 
-  tinit(tr.t, prop->cfg.capacity);
+  *tr.t = tinit(prop->cfg.capacity, shm->w);
 
   struct result base;
   if (manifest->w) {

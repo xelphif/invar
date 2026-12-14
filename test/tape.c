@@ -18,11 +18,13 @@ static void tape_load_array(struct tape *t, const uint64_t *A, size_t n) {
 UNIT_SETUP(tape) {
   size_t size = UNIT_ARGP(size_t, UNIT_TAPE_CAP);
 
-  struct tape *t = malloc(tsize(size));
-
+  struct tape *t = malloc(sizeof(struct tape));
   if (!t) return NULL;
 
-  tinit(t, size);
+  uint64_t *w = malloc(sizeof(uint64_t) * size);
+  if (!w) return NULL;
+
+  *t = tinit(size, w);
 
   return t;
 }
@@ -71,13 +73,18 @@ UNIT_SETUP(tape_t2) {
   return tapes;
 }
 
-UNIT_TEARDOWN(tape) { free(ctx); }
+UNIT_TEARDOWN(tape) {
+  struct tape *t = ctx;
+
+  free(t->w);
+  free(t);
+}
 
 UNIT_TEARDOWN(tape_t2) {
   struct t2 *tapes = ctx;
 
-  free(tapes->a);
-  free(tapes->b);
+  UNIT_FN_TEARDOWN(tape, tapes->a);
+  UNIT_FN_TEARDOWN(tape, tapes->b);
   free(tapes);
 }
 

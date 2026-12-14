@@ -35,7 +35,8 @@ struct utest {
   .setup    = UNIT_FIXTURE_SETUP(fn##__VA_OPT__(_)##__VA_ARGS__), \
   .teardown = UNIT_FIXTURE_TEARDOWN(fn##__VA_OPT__(_)##__VA_ARGS__)
 
-#define UNIT_FN_SETUP(fn, ...) unit_##fn##_setup __VA_OPT__((__VA_ARGS__))
+#define UNIT_FN_SETUP(fn, ...)    unit_##fn##_setup __VA_OPT__((__VA_ARGS__))
+#define UNIT_FN_TEARDOWN(fn, ...) unit_##fn##_teardown __VA_OPT__((__VA_ARGS__))
 
 #define UNIT_SETUP(fn) \
   static void *UNIT_FIXTURE_SETUP(fn)(void *arg [[maybe_unused]])
