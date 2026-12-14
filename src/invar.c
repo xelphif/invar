@@ -488,9 +488,7 @@ static void shmfree(void *shm, size_t capacity) {
 
 /* Trial data */
 struct trial {
-  struct tape   *t;
-  struct result *r;
-  struct notes  *n;
+  struct shared *shm;
 
   bool exhibit;
 
@@ -504,7 +502,7 @@ typedef enum verdict (*trial_fn)(struct trial *);
 /* Isolate function in order to prevent predicates from crashing the runners. */
 static void isolate(trial_fn fn, struct trial *tr) {
 
-  struct result *r = tr->r;
+  struct result *r = &tr->shm->r;
 
   fflush(stdout);
   pid_t cpid = fork();
@@ -546,7 +544,7 @@ static void isolate(trial_fn fn, struct trial *tr) {
 static struct result execute(trial_fn fn, struct trial *tr) {
 
   const struct invar_property *prop = tr->prop;
-  struct result               *r    = tr->r;
+  struct result               *r    = &tr->shm->r;
 
   *r = (struct result){0};
 
@@ -564,8 +562,8 @@ static bool attempt(struct trial *tr) {
   const struct invar_property *prop = tr->prop;
 
   struct invar_context ctx = {
-      .t = tr->t,
-      .n = tr->exhibit ? tr->n : NULL,
+      .t = &tr->shm->t,
+      .n = tr->exhibit ? &tr->shm->n : NULL,
   };
 
   // Set timeout if configured for property.
@@ -584,10 +582,11 @@ static bool attempt(struct trial *tr) {
  * discarded and reported as SKIP. */
 static enum verdict step(struct trial *tr, int i) {
   const struct invar_property *prop = tr->prop;
-  struct tape                 *t    = tr->t;
+  struct tape                 *t    = &tr->shm->t;
+  struct result               *r    = &tr->shm->r;
 
   // Record iteration before execution for crash reporting.
-  tr->r->iter = i;
+  r->iter = i;
   tseed(t, mix(prop->cfg.seed, i));
 
   bool ok = attempt(tr);
@@ -601,7 +600,7 @@ static enum verdict step(struct trial *tr, int i) {
  * potential shrinking. */
 static enum verdict run(struct trial *tr) {
   const struct invar_property *prop = tr->prop;
-  struct result               *r    = tr->r;
+  struct result               *r    = &tr->shm->r;
 
   for (int i = tr->first, passed = 0; passed < prop->cfg.trials; i++) {
     enum verdict v = step(tr, i);
@@ -616,7 +615,7 @@ static enum verdict run(struct trial *tr) {
 }
 
 static enum verdict replay(struct trial *tr) {
-  struct tape *t = tr->t;
+  struct tape *t = &tr->shm->t;
 
   trewind(t);
 
@@ -627,18 +626,19 @@ static enum verdict replay(struct trial *tr) {
 
 /* Replay tape and record `note` statements to buffer. */
 static void exhibit(struct trial *tr) {
-  struct trial loud = *tr;
-  loud.exhibit      = true;
-  loud.n->len       = 0;
-  loud.n->buf[0]    = '\0';
-  loud.n->truncated = false;
+  struct trial  loud = *tr;
+  struct notes *n    = &loud.shm->n;
+  loud.exhibit       = true;
+  n->len             = 0;
+  n->buf[0]          = '\0';
+  n->truncated       = false;
 
   execute(replay, &loud);
 }
 
 static bool isflaky(struct trial *tr, struct result base) {
   const struct invar_property *prop = tr->prop;
-  struct tape                 *t    = tr->t;
+  struct tape                 *t    = &tr->shm->t;
 
   bool flaky = false;
 
@@ -662,7 +662,7 @@ static bool isflaky(struct trial *tr, struct result base) {
  * interesting buffer, since replay mode clamps all values. */
 static bool accept(struct trial *tr, struct tape *interesting,
                    struct result base) {
-  struct tape *t = tr->t;
+  struct tape *t = &tr->shm->t;
 
   if (tcmp(t, interesting) >= 0) return false;
 
@@ -678,13 +678,14 @@ static bool accept(struct trial *tr, struct tape *interesting,
  * smallest failing tape at a local minimum. */
 static bool delete(struct trial *tr, struct tape *interesting,
                    struct result base) {
-  size_t len = interesting->len;
+  struct tape *t   = &tr->shm->t;
+  size_t       len = interesting->len;
 
   // We only advance i on unsuccessful cuts so that we do not skip words that
   // were slid into the ith index after a successful cut.
   for (size_t block = 8; block > 0; block--) {
     for (size_t i = 0; i < interesting->len;) {
-      tcut(tr->t, interesting, i, block);
+      tcut(t, interesting, i, block);
       if (!accept(tr, interesting, base)) i++;
     }
   }
@@ -695,11 +696,12 @@ static bool delete(struct trial *tr, struct tape *interesting,
 /* Attempt to zero chunks of [8, 7, ...,  1] word(s). */
 static bool zero(struct trial *tr, struct tape *interesting,
                  struct result base) {
-  bool zeroed = false;
+  struct tape *t      = &tr->shm->t;
+  bool         zeroed = false;
 
   for (size_t block = 8; block > 0; block--) {
     for (size_t i = 0; i < interesting->len; i++) {
-      tfill(tr->t, interesting, i, 0, block);
+      tfill(t, interesting, i, 0, block);
       zeroed |= accept(tr, interesting, base);
     }
   }
@@ -711,8 +713,8 @@ static bool zero(struct trial *tr, struct tape *interesting,
  * failing word at a local minimum. */
 static bool reduce(struct trial *tr, struct tape *interesting,
                    struct result base) {
-
-  bool reduced = false;
+  struct tape *t       = &tr->shm->t;
+  bool         reduced = false;
 
   for (size_t i = 0; i < interesting->len; i++) {
     if (interesting->w[i] == 0) continue;
@@ -726,7 +728,7 @@ static bool reduce(struct trial *tr, struct tape *interesting,
     while (lo < hi) {
       uint64_t mid = lo + (hi - lo) / 2;
 
-      tfill(tr->t, interesting, i, mid, 1);
+      tfill(t, interesting, i, mid, 1);
       if (accept(tr, interesting, base)) {
         hi      = mid;
         reduced = true;
@@ -739,7 +741,7 @@ static bool reduce(struct trial *tr, struct tape *interesting,
 }
 
 static void shrink(struct trial *tr, struct result base) {
-  struct tape *t = tr->t;
+  struct tape *t = &tr->shm->t;
 
   uint64_t   *w           = malloc(sizeof(uint64_t) * t->len);
   struct tape interesting = tinit(t->len, w);
@@ -1069,18 +1071,19 @@ static enum verdict check(const struct plan           *manifest,
 
   struct trial tr = {
       .prop = prop,
-      .r    = &shm->r,
-      .n    = &shm->n,
-      .t    = &shm->t,
+      .shm  = shm,
 
       .first = manifest->first,
   };
 
-  *tr.t = tinit(prop->cfg.capacity, shm->w);
+  struct tape  *t = &tr.shm->t;
+  struct notes *n = &tr.shm->n;
+
+  *t = tinit(prop->cfg.capacity, shm->w);
 
   struct result base;
   if (manifest->w) {
-    tload(tr.t, manifest->w, manifest->len);
+    tload(t, manifest->w, manifest->len);
     base = execute(replay, &tr);
   } else
     base = execute(run, &tr);
@@ -1098,7 +1101,7 @@ static enum verdict check(const struct plan           *manifest,
     }
   }
 
-  pprop(pr, prop, &base, tr.n, tr.t, flaky);
+  pprop(pr, prop, &base, n, t, flaky);
 
   shmfree(shm, prop->cfg.capacity);
 
