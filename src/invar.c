@@ -1404,12 +1404,12 @@ int invar_entry(const struct invar_specification *spec, int argc,
   uint64_t *w      = NULL;
   size_t    nwords = 0;
   if (selector.tape) {
-    if (selector.tape[0] == '\0')
-      usage(stderr, argv[0], 2, "load with no tape");
-
     size_t n = strlen(selector.tape);
     nwords   = b64words(n);
-    w        = malloc(sizeof(uint64_t) * nwords);
+
+    if (!nwords) usage(stderr, argv[0], 2, "load with no tape");
+
+    w = malloc(sizeof(uint64_t) * nwords);
     if (!w) die("could not allocate words buffer");
 
     if (!b64dec(selector.tape, n, w, &nwords))
