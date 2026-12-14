@@ -1016,10 +1016,10 @@ static bool cfgvalid(struct invar_config c) {
  */
 
 struct selection {
-  char **patterns; // patterns we are using to filter property
-  bool   single;   // if we are only running one property
-  bool   dump;     // if we are dumping a tape
-  int    first;    // first iteration to run
+  char   **patterns; // patterns we are using to filter property
+  bool     single;   // if we are only running one property
+  bool     dump;     // if we are dumping a tape
+  uint64_t first;    // first iteration to run
 
   struct invar_config env;
 
@@ -1259,22 +1259,6 @@ static bool uparse(const char *str, uint64_t *out, uintmax_t max,
   return true;
 }
 
-static bool iparse(const char *str, int64_t *out, intmax_t min, intmax_t max,
-                   int base) {
-  if (str == NULL || str[0] == '\0') return false;
-
-  char *endptr = NULL;
-  errno        = 0;
-  intmax_t n   = strtoimax(str, &endptr, base);
-
-  if (errno == ERANGE) return false;
-  if (*endptr != '\0') return false;
-  if (n < min || max < n) return false;
-
-  *out = n;
-  return true;
-}
-
 enum opts {
   OPT_NOFORK = UCHAR_MAX + 1,
 };
@@ -1283,8 +1267,9 @@ static struct selection parse(int argc, char *argv[]) {
 
   struct selection selector = {0};
 
-  int           opt;
-  int64_t       iter           = -1;
+  int  opt;
+  bool iter = false;
+
   struct option long_options[] = {
       {"seed",    required_argument, NULL, 's'       },
       {"trials",  required_argument, NULL, 't'       },
@@ -1307,16 +1292,17 @@ static struct selection parse(int argc, char *argv[]) {
       usage(stdout, argv[0], 0, NULL);
 
     case 's':
-      char     delimiter = ':';
-      uint64_t seed      = 0;
-      if (!uparse(optarg, &seed, UINT64_MAX, delimiter, 16) || seed == 0)
+      char delimiter = ':';
+      if (!uparse(optarg, &selector.env.seed, UINT64_MAX, delimiter, 16) ||
+          selector.env.seed == 0)
         usage(stderr, argv[0], 2, "invalid seed: %s", optarg);
-      selector.env.seed = seed;
 
       char *rest = strchr(optarg, delimiter);
-      if (rest)
-        if (!iparse(rest + 1, &iter, 0, INT_MAX, 10))
+      if (rest) {
+        iter = true;
+        if (!uparse(rest + 1, &selector.first, INT_MAX, 0, 10))
           usage(stderr, argv[0], 2, "invalid iteration: %s", optarg);
+      }
 
       break;
 
@@ -1329,8 +1315,8 @@ static struct selection parse(int argc, char *argv[]) {
       break;
 
     case 'r':
-      int64_t x = 0;
-      if (!iparse(optarg, &x, INT_MIN, INT_MAX, 10) || x < 1)
+      uint64_t x = 0;
+      if (!uparse(optarg, &x, INT_MAX, 0, 10) || x < 1)
         usage(stderr, argv[0], 2, "invalid replay count: %s", optarg);
 
       selector.env.replays = x;
@@ -1352,8 +1338,7 @@ static struct selection parse(int argc, char *argv[]) {
     }
   }
 
-  if (iter != -1) {
-    selector.first      = iter;
+  if (iter) {
     selector.env.trials = 1;
   }
 
