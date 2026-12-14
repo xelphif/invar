@@ -1122,22 +1122,10 @@ static struct plan plan(const struct invar_specification *spec, uint64_t *w,
       die("configuration for %s is not valid", selection[i].name);
   }
 
-  int first = 0;
-  if (selector.iteration >= 0) {
-    first = selector.iteration;
-
-    // We only have an iteration in our selector when the `--once` flag is set,
-    // and `invar_entry` rejects any pattern that matches more than one property
-    // when the `--once` flag is set. Thus, it is safe to set the 0th property
-    // like so, since if the invariant is violated we will not be proceeding
-    // with the trials.
-    selection[0].cfg.trials = 1;
-  }
-
   return (struct plan){
       .spec     = effective,
       .patterns = selector.patterns,
-      .first    = first,
+      .first    = selector.iteration,
       .count    = selected,
 
       .w   = w,
@@ -1231,25 +1219,23 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
     va_end(args);
   }
 
-  fprintf(
-      stream,
-      "Usage: %s [OPTIONS] [PATTERN...]\n"
-      "  -h | --help                 display this message\n"
-      "\n"
-      "  -s | --seed <hex>[:<num>]   set seed for specification, setting a\n"
-      "                              specific iteration requires a single\n"
-      "                              property with no globbing\n"
-      "  -t | --trials <num>         set trials for specification\n"
-      "  -r | --replays <num>        set replays for specification\n"
-      "\n"
-      "  -d | --dump                 print choice sequence in base64,\n"
-      "                              requires a single property name\n"
-      "  -l | --load <base64>        load choice sequence from base64,\n"
-      "                              cannot be combined with --seed and\n"
-      "                              requires a single property name\n"
-      "\n"
-      "       --no-fork              do not run in a child process\n",
-      cmd);
+  fprintf(stream,
+          "Usage: %s [OPTIONS] [PATTERN...]\n"
+          "  -h | --help                 display this message\n"
+          "\n"
+          "  -s | --seed <hex>[:<num>]   set seed for specification and\n"
+          "                              optionally a specific iteration\n"
+          "  -t | --trials <num>         set trials for specification\n"
+          "  -r | --replays <num>        set replays for specification\n"
+          "\n"
+          "  -d | --dump                 print choice sequence in base64,\n"
+          "                              requires a single property name\n"
+          "  -l | --load <base64>        load choice sequence from base64,\n"
+          "                              cannot be combined with --seed and\n"
+          "                              requires a single property name\n"
+          "\n"
+          "       --no-fork              do not run in a child process\n",
+          cmd);
 
   exit(code);
 }
@@ -1296,11 +1282,10 @@ static void parse(int argc, char *argv[], struct invar_config *env,
                   struct selection *sel) {
 
   *env = (struct invar_config){0};
-  *sel = (struct selection){
-      .iteration = -1,
-  };
+  *sel = (struct selection){0};
 
   int           opt;
+  int64_t       iter           = -1;
   struct option long_options[] = {
       {"seed",    required_argument, NULL, 's'       },
       {"trials",  required_argument, NULL, 't'       },
@@ -1329,12 +1314,10 @@ static void parse(int argc, char *argv[], struct invar_config *env,
         usage(stderr, argv[0], 2, "invalid seed: %s", optarg);
       env->seed = seed;
 
-      int64_t iter = -1;
-      char   *rest = strchr(optarg, delimiter);
+      char *rest = strchr(optarg, delimiter);
       if (rest)
         if (!iparse(rest + 1, &iter, 0, INT_MAX, 10))
           usage(stderr, argv[0], 2, "invalid iteration: %s", optarg);
-      sel->iteration = iter;
 
       break;
 
@@ -1369,6 +1352,11 @@ static void parse(int argc, char *argv[], struct invar_config *env,
     default:
       abort();
     }
+  }
+
+  if (iter != -1) {
+    sel->iteration = iter;
+    env->trials    = 1;
   }
 
   if (argc - optind == 1 && !strpbrk(argv[optind], "*?[\\")) sel->single = true;
