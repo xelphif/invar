@@ -1016,11 +1016,12 @@ static bool cfgvalid(struct invar_config c) {
  */
 
 struct selection {
-  char **patterns;  // patterns we are using to filter property
-  bool   single;    // if we are only running one property
-  bool   dump;      // if we are dumping a tape
-  bool   load;      // if we are loading a tape
-  int    iteration; // iteration to run
+  char **patterns; // patterns we are using to filter property
+  bool   single;   // if we are only running one property
+  bool   dump;     // if we are dumping a tape
+  int    first;    // first iteration to run
+
+  struct invar_config env;
 
   const char *tape; // tape passed in via --load
 };
@@ -1032,10 +1033,10 @@ static bool match(const char *pattern, const char *name) {
 
 /* Ensure each pattern in a selector has at least one match. */
 static const char *unmatched(const struct invar_specification *spec,
-                             struct selection                  sel) {
-  if (!sel.patterns) return NULL;
+                             struct selection                  selector) {
+  if (!selector.patterns) return NULL;
 
-  for (char **pattern = sel.patterns; *pattern; pattern++) {
+  for (char **pattern = selector.patterns; *pattern; pattern++) {
     const struct invar_property *p;
     for (p = spec->props; p->predicate; p++)
       if (match(*pattern, p->name)) break;
@@ -1048,17 +1049,17 @@ static const char *unmatched(const struct invar_specification *spec,
 
 /* Construct a property array based on the patterns in the selector. If there
  * are no patterns, we return all properties. */
-static int map(const struct invar_property *props, struct invar_property *out,
-               struct selection sel) {
+static int map(const struct invar_property *props, struct selection selector,
+               struct invar_property *out) {
   int i = 0;
 
   for (const struct invar_property *p = props; p->predicate; p++) {
-    if (!sel.patterns) {
+    if (!selector.patterns) {
       out[i++] = *p;
       continue;
     }
 
-    for (char **pattern = sel.patterns; *pattern; pattern++)
+    for (char **pattern = selector.patterns; *pattern; pattern++)
       if (match(*pattern, p->name)) {
         out[i++] = *p;
         break;
@@ -1086,16 +1087,16 @@ struct plan {
  * iteration if applicable. `selection` array must be initialized to n + 1, with
  * n being the amount of properties in the specification. */
 static struct plan plan(const struct invar_specification *spec, uint64_t *w,
-                        size_t n, struct invar_config env,
-                        struct selection       selector,
+                        size_t n, struct selection selector,
                         struct invar_property *selection) {
   // Construct a specification only consisting of selected properties.
-  int selected = map(spec->props, selection, selector);
+  int selected = map(spec->props, selector, selection);
 
   // If we have only matched a single property with a literal pattern, we must
   // set the seed of the sole property we selected so that this seed takes
   // priority.
-  if (selector.single && env.seed) selection[0].cfg.seed = env.seed;
+  if (selector.single && selector.env.seed)
+    selection[0].cfg.seed = selector.env.seed;
 
   // Calculate effective config based on the following precedence:
   //
@@ -1112,11 +1113,11 @@ static struct plan plan(const struct invar_specification *spec, uint64_t *w,
   const struct invar_specification effective = {
       .name  = spec->name,
       .props = selection,
-      .cfg   = overlay(defaults, overlay(spec->cfg, env)),
+      .cfg   = overlay(defaults, overlay(spec->cfg, selector.env)),
   };
 
   for (int i = 0; i < selected; i++) {
-    selection[i].cfg = cfgresolve(&selection[i], env, effective.cfg);
+    selection[i].cfg = cfgresolve(&selection[i], selector.env, effective.cfg);
 
     if (!cfgvalid(selection[i].cfg))
       die("configuration for %s is not valid", selection[i].name);
@@ -1125,7 +1126,7 @@ static struct plan plan(const struct invar_specification *spec, uint64_t *w,
   return (struct plan){
       .spec     = effective,
       .patterns = selector.patterns,
-      .first    = selector.iteration,
+      .first    = selector.first,
       .count    = selected,
 
       .w   = w,
@@ -1278,11 +1279,9 @@ enum opts {
   OPT_NOFORK = UCHAR_MAX + 1,
 };
 
-static void parse(int argc, char *argv[], struct invar_config *env,
-                  struct selection *sel) {
+static struct selection parse(int argc, char *argv[]) {
 
-  *env = (struct invar_config){0};
-  *sel = (struct selection){0};
+  struct selection selector = {0};
 
   int           opt;
   int64_t       iter           = -1;
@@ -1301,7 +1300,7 @@ static void parse(int argc, char *argv[], struct invar_config *env,
          -1) {
     switch (opt) {
     case OPT_NOFORK:
-      env->inprocess = true;
+      selector.env.inprocess = true;
       break;
 
     case 'h':
@@ -1312,7 +1311,7 @@ static void parse(int argc, char *argv[], struct invar_config *env,
       uint64_t seed      = 0;
       if (!uparse(optarg, &seed, UINT64_MAX, delimiter, 16) || seed == 0)
         usage(stderr, argv[0], 2, "invalid seed: %s", optarg);
-      env->seed = seed;
+      selector.env.seed = seed;
 
       char *rest = strchr(optarg, delimiter);
       if (rest)
@@ -1326,7 +1325,7 @@ static void parse(int argc, char *argv[], struct invar_config *env,
       if (!uparse(optarg, &n, INT_MAX, 0, 10) || n == 0)
         usage(stderr, argv[0], 2, "invalid trial count: %s", optarg);
 
-      env->trials = n;
+      selector.env.trials = n;
       break;
 
     case 'r':
@@ -1334,16 +1333,15 @@ static void parse(int argc, char *argv[], struct invar_config *env,
       if (!iparse(optarg, &x, INT_MIN, INT_MAX, 10) || x < 1)
         usage(stderr, argv[0], 2, "invalid replay count: %s", optarg);
 
-      env->replays = x;
+      selector.env.replays = x;
       break;
 
     case 'd':
-      sel->dump = true;
+      selector.dump = true;
       break;
 
     case 'l':
-      sel->load = true;
-      sel->tape = optarg;
+      selector.tape = optarg;
       break;
 
     case '?':
@@ -1355,20 +1353,23 @@ static void parse(int argc, char *argv[], struct invar_config *env,
   }
 
   if (iter != -1) {
-    sel->iteration = iter;
-    env->trials    = 1;
+    selector.first      = iter;
+    selector.env.trials = 1;
   }
 
-  if (argc - optind == 1 && !strpbrk(argv[optind], "*?[\\")) sel->single = true;
+  if (argc - optind == 1 && !strpbrk(argv[optind], "*?[\\"))
+    selector.single = true;
 
-  if (!sel->single && (sel->dump || sel->load))
+  if (!selector.single && (selector.dump || selector.tape))
     usage(stderr, argv[0], 2,
           "dump/load operations require a single property selection");
 
-  if (env->seed && sel->load)
+  if (selector.env.seed && selector.tape)
     usage(stderr, argv[0], 2, "--load cannot be combined with --seed");
 
-  sel->patterns = optind < argc ? &argv[optind] : NULL;
+  selector.patterns = optind < argc ? &argv[optind] : NULL;
+
+  return selector;
 }
 
 /*
@@ -1402,17 +1403,14 @@ int invar_entry(const struct invar_specification *spec, int argc,
 
   size_t size = validate(spec);
 
-  struct invar_config env;
-  struct selection    selector;
-
-  parse(argc, argv, &env, &selector);
+  struct selection selector = parse(argc, argv);
 
   struct printer pr = {
       .stream = stdout,
       .cmd    = argv[0],
       .single = selector.single,
       .dump   = selector.dump,
-      .loaded = selector.load,
+      .loaded = selector.tape,
   };
 
   pinit(&pr);
@@ -1420,7 +1418,7 @@ int invar_entry(const struct invar_specification *spec, int argc,
   // Set up words if loading
   uint64_t *w      = NULL;
   size_t    nwords = 0;
-  if (selector.load) {
+  if (selector.tape) {
     if (selector.tape[0] == '\0')
       usage(stderr, argv[0], 2, "load with no tape");
 
@@ -1440,9 +1438,9 @@ int invar_entry(const struct invar_specification *spec, int argc,
 
   struct invar_property selection[size + 1] = {};
 
-  const struct plan manifest = plan(spec, w, nwords, env, selector, selection);
+  const struct plan manifest = plan(spec, w, nwords, selector, selection);
 
-  if (selector.load && nwords > selection[0].cfg.capacity)
+  if (selector.tape && nwords > selection[0].cfg.capacity)
     usage(stderr, argv[0], 2, "loaded tape larger than capacity");
 
   int o = verify(&manifest, &pr);
