@@ -126,6 +126,17 @@ shows "a = 11" "$B/failures" dependent_word -s 0x1234
 shows "b = 0" "$B/failures" dependent_word -s 0x1234
 shows "n = 1, a = 251" "$B/failures" cut_list -s 0x1234
 
+# dump and load
+shows "+gAAAAAAAAA=" "$B/failures" must_fail_later --load="+gAAAAAAAAA=" --dump
+shows "AQAAAAAAAAD7AAAAAAAAAA==" "$B/failures" cut_list --dump
+hides "cut_list" "$B/failures" cut_list --dump
+
+expect 2 "$B/failures" *_word --dump
+shows "dump/load operations require a single property selection" "$B/failures" *_word --dump
+expect 2 "$B/failures" *_word --load ""
+shows "dump/load operations require a single property selection" "$B/failures" *_word --load=""
+shows "load with no tape" "$B/failures" cut_list --load=""
+
 if [ "$fail" = 0 ]; then
   echo "cli: $cases cases passed"
 else

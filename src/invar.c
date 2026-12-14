@@ -1361,6 +1361,10 @@ static void parse(int argc, char *argv[], struct invar_config *env,
 
   if (argc - optind == 1 && !strpbrk(argv[optind], "*?[\\")) sel->single = true;
 
+  if (!sel->single && (sel->dump || sel->load))
+    usage(stderr, argv[0], 2,
+          "dump/load operations require a single property selection");
+
   if (env->seed && sel->load)
     usage(stderr, argv[0], 2, "--load cannot be combined with --seed");
 
