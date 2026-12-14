@@ -780,51 +780,19 @@ static void shrink(struct trial *tr, struct result base) {
  * reporting
  */
 
-enum color {
-  RESET,
-  BOLD,
-  RED,
-  GREEN,
-  YELLOW,
-  NCOLORS,
-};
-
-static const char *const colors[] = {[RESET]  = "\033[0m",
-                                     [BOLD]   = "\033[1m",
-                                     [RED]    = "\033[1;31m",
-                                     [GREEN]  = "\033[1;32m",
-                                     [YELLOW] = "\033[1;33m"};
-
 struct printer {
   FILE       *stream;
   bool        single;
   bool        dump;
   bool        loaded;
   const char *cmd;
-  const char *palette[NCOLORS];
 };
 
-static void pinit(struct printer *pr) {
-
-  const char *colorenv = getenv("NO_COLOR");
-
-  for (int i = 0; i < NCOLORS; i++)
-    pr->palette[i] =
-        (!colorenv || colorenv[0] == '\0') && isatty(fileno(pr->stream))
-            ? colors[i]
-            : "";
-}
-
-struct result_str {
-  const char *str;
-  enum color  c;
-};
-
-static const struct result_str result_str[] = {
-    [FAIL] = {"FAIL", RED   },
-    [OK]   = {"OK",   GREEN },
-    [SKIP] = {"SKIP", YELLOW},
-    [ERR]  = {"ERR",  RED   },
+static const char *result_str[] = {
+    [FAIL] = "FAIL",
+    [OK]   = "OK",
+    [SKIP] = "SKIP",
+    [ERR]  = "ERR",
 };
 
 constexpr int STATUS_INDENT = 2;
@@ -833,18 +801,10 @@ constexpr int BODY_COLUMN   = STATUS_INDENT + VERDICT_WIDTH + 1;
 constexpr int DETAIL_INDENT = BODY_COLUMN - 2;
 constexpr int LABEL_WIDTH   = 10;
 
-[[gnu::format(printf, 5, 6)]]
-static void pfield(const struct printer *pr, char mark, enum color c,
-                   const char *label, const char *fmt, ...) {
-  fprintf(pr->stream, "%*s", DETAIL_INDENT, "");
-
-  if (mark != ' ') fputs(pr->palette[c], pr->stream);
-
-  fputc(mark, pr->stream);
-
-  if (mark != ' ') fputs(pr->palette[RESET], pr->stream);
-
-  fputc(' ', pr->stream);
+[[gnu::format(printf, 4, 5)]]
+static void pfield(const struct printer *pr, char mark, const char *label,
+                   const char *fmt, ...) {
+  fprintf(pr->stream, "%*s%c ", DETAIL_INDENT, "", mark);
 
   int written = fprintf(pr->stream, "%s:", label);
   int padding = LABEL_WIDTH - written < 1 ? 1 : LABEL_WIDTH - written;
@@ -859,17 +819,17 @@ static void pfield(const struct printer *pr, char mark, enum color c,
 }
 
 #define pdetail(printer, label, fmt, ...) \
-  pfield(printer, ' ', RESET, label, fmt __VA_OPT__(, ) __VA_ARGS__)
+  pfield(printer, ' ', label, fmt __VA_OPT__(, ) __VA_ARGS__)
 
 #define palert(printer, c, label, fmt, ...) \
-  pfield(printer, '!', c, label, fmt __VA_OPT__(, ) __VA_ARGS__)
+  pfield(printer, '!', label, fmt __VA_OPT__(, ) __VA_ARGS__)
 
 static void phead(const struct printer             *pr,
                   const struct invar_specification *spec, char **patterns) {
   if (pr->single) return;
 
-  fprintf(pr->stream, "Verifying '%s%s%s' (seed: 0x%016" PRIx64,
-          pr->palette[BOLD], spec->name, pr->palette[RESET], spec->cfg.seed);
+  fprintf(pr->stream, "Verifying '%s' (seed: 0x%016" PRIx64, spec->name,
+          spec->cfg.seed);
 
   if (patterns) {
     fprintf(pr->stream, ", patterns: ");
@@ -901,15 +861,9 @@ static void pnotes(const struct printer *pr, const struct notes *n) {
 
 static void pstatus(const struct printer *pr, enum verdict v,
                     const char *name) {
-  const char *accent = pr->palette[result_str[v].c];
-  const char *str    = result_str[v].str;
-
-  fprintf(pr->stream, "%*s", STATUS_INDENT, "");
-
-  fprintf(pr->stream, "%s%-*s%s ", accent, VERDICT_WIDTH, str,
-          pr->palette[RESET]);
-
-  fprintf(pr->stream, "%s%s%s\n", pr->palette[BOLD], name, pr->palette[RESET]);
+  const char *str = result_str[v];
+  fprintf(pr->stream, "%*s%-*s %s\n", STATUS_INDENT, "", VERDICT_WIDTH, str,
+          name);
 }
 
 static void pprop(const struct printer *pr, const struct invar_property *prop,
@@ -1397,8 +1351,6 @@ int invar_entry(const struct invar_specification *spec, int argc,
       .dump   = selector.dump,
       .loaded = selector.tape,
   };
-
-  pinit(&pr);
 
   // Set up words if loading
   uint64_t *w      = NULL;
