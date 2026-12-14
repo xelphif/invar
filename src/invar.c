@@ -958,8 +958,8 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
 
   if (pr->single || r->v != FAIL) return;
 
-  pdetail(pr, "rerun", "%s --once %s -s 0x%016" PRIx64 ":%d", pr->cmd,
-          prop->name, prop->cfg.seed, s->iter);
+  pdetail(pr, "rerun", "%s %s -s 0x%016" PRIx64 ":%d", pr->cmd, prop->name,
+          prop->cfg.seed, s->iter);
 }
 
 static void psum(const struct printer *pr, int ac[ERR + 1]) {
@@ -1017,7 +1017,7 @@ static bool cfgvalid(struct invar_config c) {
 
 struct selection {
   char **patterns;  // patterns we are using to filter property
-  bool   once;      // if we are only running one property
+  bool   single;    // if we are only running one property
   bool   dump;      // if we are dumping a tape
   bool   load;      // if we are loading a tape
   int    iteration; // iteration to run
@@ -1092,9 +1092,10 @@ static struct plan plan(const struct invar_specification *spec, uint64_t *w,
   // Construct a specification only consisting of selected properties.
   int selected = map(spec->props, selection, selector);
 
-  // If we have the once flag, we must set the seed of the sole property we
-  // selected so that this seed takes priority.
-  if (selector.once && env.seed) selection[0].cfg.seed = env.seed;
+  // If we have only matched a single property with a literal pattern, we must
+  // set the seed of the sole property we selected so that this seed takes
+  // priority.
+  if (selector.single && env.seed) selection[0].cfg.seed = env.seed;
 
   // Calculate effective config based on the following precedence:
   //
@@ -1236,17 +1237,16 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
       "  -h | --help                 display this message\n"
       "\n"
       "  -s | --seed <hex>[:<num>]   set seed for specification, setting a\n"
-      "                              specific iteration requires --once\n"
+      "                              specific iteration requires a single\n"
+      "                              property with no globbing\n"
       "  -t | --trials <num>         set trials for specification\n"
       "  -r | --replays <num>        set replays for specification\n"
       "\n"
-      "       --once                 run single property matching a pattern,\n"
-      "                              seed is used as given\n"
       "  -d | --dump                 print choice sequence in base64,\n"
-      "                              requires --once\n"
+      "                              requires a single property name\n"
       "  -l | --load <base64>        load choice sequence from base64,\n"
-      "                              requires --once, cannot be combined\n"
-      "                              with --seed\n"
+      "                              cannot be combined with --seed and\n"
+      "                              requires a single property name\n"
       "\n"
       "       --no-fork              do not run in a child process\n",
       cmd);
@@ -1289,8 +1289,7 @@ static bool iparse(const char *str, int64_t *out, intmax_t min, intmax_t max,
 }
 
 enum opts {
-  OPT_ONCE = UCHAR_MAX + 1,
-  OPT_NOFORK,
+  OPT_NOFORK = UCHAR_MAX + 1,
 };
 
 static void parse(int argc, char *argv[], struct invar_config *env,
@@ -1308,7 +1307,6 @@ static void parse(int argc, char *argv[], struct invar_config *env,
       {"replays", required_argument, NULL, 'r'       },
       {"dump",    no_argument,       NULL, 'd'       },
       {"load",    required_argument, NULL, 'l'       },
-      {"once",    no_argument,       NULL, OPT_ONCE  },
       {"no-fork", no_argument,       NULL, OPT_NOFORK},
       {"help",    no_argument,       NULL, 'h'       },
       {NULL,      0,                 NULL, 0         },
@@ -1317,10 +1315,6 @@ static void parse(int argc, char *argv[], struct invar_config *env,
   while ((opt = getopt_long(argc, argv, "hs:t:r:dl:", long_options, NULL)) !=
          -1) {
     switch (opt) {
-    case OPT_ONCE:
-      sel->once = true;
-      break;
-
     case OPT_NOFORK:
       env->inprocess = true;
       break;
@@ -1377,14 +1371,7 @@ static void parse(int argc, char *argv[], struct invar_config *env,
     }
   }
 
-  if (!sel->once && sel->iteration >= 0)
-    usage(stderr, argv[0], 2, "specifying an iteration requires --once");
-
-  if (sel->once && argc - optind != 1)
-    usage(stderr, argv[0], 2, "--once takes exactly one property name");
-
-  if (!sel->once && (sel->dump || sel->load))
-    usage(stderr, argv[0], 2, "dump/load operations require --once");
+  if (argc - optind == 1 && !strpbrk(argv[optind], "*?[\\")) sel->single = true;
 
   if (env->seed && sel->load)
     usage(stderr, argv[0], 2, "--load cannot be combined with --seed");
@@ -1431,7 +1418,7 @@ int invar_entry(const struct invar_specification *spec, int argc,
   struct printer pr = {
       .stream = stdout,
       .cmd    = argv[0],
-      .single = selector.once,
+      .single = selector.single,
       .dump   = selector.dump,
       .loaded = selector.load,
   };
@@ -1462,10 +1449,6 @@ int invar_entry(const struct invar_specification *spec, int argc,
   struct invar_property selection[size + 1] = {};
 
   const struct plan manifest = plan(spec, w, nwords, env, selector, selection);
-
-  if (selector.once && manifest.count != 1)
-    usage(stderr, argv[0], 2, "'%s' matched %d properties",
-          selector.patterns[0], manifest.count);
 
   if (selector.load && nwords > selection[0].cfg.capacity)
     usage(stderr, argv[0], 2, "loaded tape larger than capacity");

@@ -76,37 +76,23 @@ hides "iteration -1" "$B/failures" -s 0x1234
 shows "discards: 100" "$B/failures" -s 0x1234
 shows "flaky" "$B/failures" -s 0x1234
 
-# once 
-
-expect 0 "$B/bst" --trials 20 --once insert_find
-expect 0 "$B/bst" -t 20 --once insert_find -s 0x10:3
-expect 2 "$B/bst" --once
-expect 2 "$B/bst" --once a b
-expect 2 "$B/bst" --once 'insert_*'
-
 # SEED:ITER 
 
-# :n requires --once, whatever the option order.
-expect 2 "$B/bst" -s 0x10:3
-shows "requires --once" "$B/failures" -s 0x1:5
-expect 0 "$B/failures" -s 0xdeadbeef:0 --once cut_list
-
-# Iteration 0 is a real iteration, not "unset".
-expect 0 "$B/failures" --once cut_list -s 0xdeadbeef:0
+expect 0 "$B/bst" -s 0x10:3
+expect 1 "$B/failures" -s 0x1:5
+expect 0 "$B/failures" -s 0xdeadbeef:0 cut_list
 
 # :n runs exactly one trial, even when -t asks for more.
-shows "discards: 1" "$B/failures" --once must_give_up -s 0x1:5
-shows "discards: 1" "$B/failures" --once must_give_up -s 0x1:5 -t 50
+shows "discards: 1" "$B/failures" must_give_up -s 0x1:5
+shows "discards: 1" "$B/failures" must_give_up -s 0x1:5 -t 50
 
-# reproduce round trip 
-
-# A --once run reports the failing iteration; :n replays it with the same
+# A single property run reports the failing iteration; :n replays it with the same
 # shrunk counterexample, and a passing iteration stays passing.
-expect 1 "$B/failures" --once must_fail_later -s 0x185c7f2cfe9f35cc
-shows "iteration 135" "$B/failures" --once must_fail_later -s 0x185c7f2cfe9f35cc
-shows "a = 250" "$B/failures" --once must_fail_later -s 0x185c7f2cfe9f35cc:135
-expect 0 "$B/failures" --once must_fail_later -s 0x185c7f2cfe9f35cc:3
-shows "iteration 32" "$B/failures" --once cut_list -s 0xdeadbeef:32
+expect 1 "$B/failures" must_fail_later -s 0x185c7f2cfe9f35cc
+shows "iteration 135" "$B/failures" must_fail_later -s 0x185c7f2cfe9f35cc
+shows "a = 250" "$B/failures" must_fail_later -s 0x185c7f2cfe9f35cc:135
+expect 0 "$B/failures" must_fail_later -s 0x185c7f2cfe9f35cc:3
+shows "iteration 32" "$B/failures" cut_list -s 0xdeadbeef:32
 
 # invalid arguments 
 
@@ -120,33 +106,25 @@ expect 2 "$B/bst" -t 300abc
 expect 2 "$B/bst" -r 0
 expect 2 "$B/bst" -r abc
 
-# once globbing
-
-expect 1 "$B/failures" --once 'cut_*'
-expect 1 "$B/failures" --once cut_list
-expect 0 "$B/bst" --once 'delete_f*'
-expect 2 "$B/bst" --once 'insert_*'
-shows "'insert_*' matched 3 properties" "$B/bst" --once 'insert_*'
-
 # process ending classification
 
 shows "signal:   Aborted" "$B/failures" -s 0x1234
 shows "exited:   predicate exited early with code 0" "$B/failures" -s 0x1234
 
-# once rerun
+# single rerun
 
-shows "a = 11" "$B/failures" --once dependent_word
-hides "rerun:" "$B/failures" --once dependent_word
+shows "a = 11" "$B/failures" dependent_word
+hides "rerun:" "$B/failures" dependent_word
 
 # counterexample values
 
-shows "a = 10" "$B/failures" --once two_relevant_words -s 0x1234
-shows "b = 100" "$B/failures" --once two_relevant_words -s 0x1234
-shows "a = 11" "$B/failures" --once irrelevant_word -s 0x1234
-shows "b = 0" "$B/failures" --once irrelevant_word -s 0x1234
-shows "a = 11" "$B/failures" --once dependent_word -s 0x1234
-shows "b = 0" "$B/failures" --once dependent_word -s 0x1234
-shows "n = 1, a = 251" "$B/failures" --once cut_list -s 0x1234
+shows "a = 10" "$B/failures" two_relevant_words -s 0x1234
+shows "b = 100" "$B/failures" two_relevant_words -s 0x1234
+shows "a = 11" "$B/failures" irrelevant_word -s 0x1234
+shows "b = 0" "$B/failures" irrelevant_word -s 0x1234
+shows "a = 11" "$B/failures" dependent_word -s 0x1234
+shows "b = 0" "$B/failures" dependent_word -s 0x1234
+shows "n = 1, a = 251" "$B/failures" cut_list -s 0x1234
 
 if [ "$fail" = 0 ]; then
   echo "cli: $cases cases passed"
