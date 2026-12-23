@@ -285,17 +285,6 @@ static uint64_t tchoose(struct tape *t, uint64_t w, uint64_t n) {
   return t->w[t->len++, t->off++] = w;
 }
 
-static void tstream(FILE *stream, const struct tape *t) {
-  char *str = malloc(b64size(t->len) + 1);
-
-  if (!str) die("could not allocate buffer for tape dump");
-
-  b64enc(str, t->w, t->len);
-  fprintf(stream, "%s\n", str);
-
-  free(str);
-}
-
 /*
  * context
  */
@@ -838,12 +827,23 @@ static void pstatus(const struct printer *pr, enum verdict v,
   fprintf(pr->stream, "%-*s %s\n", INDENT, str, name);
 }
 
+static void pdump(FILE *stream, const struct tape *t) {
+  char *str = malloc(b64size(t->len) + 1);
+
+  if (!str) die("could not allocate buffer for tape dump");
+
+  b64enc(str, t->w, t->len);
+  fprintf(stream, "%s\n", str);
+
+  free(str);
+}
+
 static void pprop(const struct printer *pr, const struct invar_property *prop,
                   const struct result *r, const struct notes *n,
                   const struct tape *t, bool flaky) {
 
   if (pr->dump) {
-    if (r->v == FAIL && !flaky) tstream(pr->stream, t);
+    if (r->v == FAIL && !flaky) pdump(pr->stream, t);
     return;
   }
 
