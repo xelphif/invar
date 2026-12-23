@@ -343,9 +343,13 @@ static uint64_t bound(uint64_t raw, uint64_t n) {
   return n == UINT64_MAX ? raw : raw % (n + 1);
 }
 
+/* Proposal in [0, n] for the word at the cursor. */
+static uint64_t uniform(const struct tape *t, uint64_t n) {
+  return bound(tentropy(t), n);
+}
+
 static uint64_t draw(struct tape *t, uint64_t n) {
-  uint64_t w = bound(tentropy(t), n);
-  return tchoose(t, w, n);
+  return tchoose(t, uniform(t, n), n);
 }
 
 uint64_t invar_draw_u64(struct invar_context *ctx) {
@@ -365,8 +369,7 @@ bool invar_draw_bool(struct invar_context *ctx) { return draw(ctx->t, 1); }
 /* Weighted coin flip, p should be a value between 0-100. */
 bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p) {
   if (p > 100) die("p should be a percentage value in the range [0, 100]");
-  bool choice = tentropy(ctx->t) % 100 < p;
-  return tchoose(ctx->t, choice, 1);
+  return tchoose(ctx->t, uniform(ctx->t, 99) < p, 1);
 }
 
 int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max) {
