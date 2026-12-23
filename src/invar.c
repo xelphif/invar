@@ -626,14 +626,15 @@ static enum verdict replay(struct trial *tr) {
 
 /* Replay tape and record `note` statements to buffer. */
 static void exhibit(struct trial *tr) {
-  struct trial  loud = *tr;
-  struct notes *n    = &loud.shm->n;
-  loud.exhibit       = true;
-  n->len             = 0;
-  n->buf[0]          = '\0';
-  n->truncated       = false;
+  struct notes *n = &tr->shm->n;
+  tr->exhibit     = true;
+  n->len          = 0;
+  n->buf[0]       = '\0';
+  n->truncated    = false;
 
-  execute(replay, &loud);
+  execute(replay, tr);
+
+  tr->exhibit = false;
 }
 
 static bool isflaky(struct trial *tr, struct result base) {
