@@ -647,54 +647,64 @@ static bool isflaky(struct trial *tr, struct result base) {
  * shrinking
  */
 
+struct shrinker {
+  struct trial *tr;
+  struct result base;
+
+  struct tape best;
+  struct tape scratch;
+};
+
 /* Evaluates candidate in shared memory. Accept a candidate if the
  * outcome matches. If accepted, copy the list in shared memory to our
- * interesting buffer, since replay mode clamps all values. */
-static bool accept(struct trial *tr, struct tape *interesting,
-                   struct result base) {
-  struct tape *t = &tr->shm->t;
+ * best buffer, since replay mode clamps all values. */
+static bool consider(struct shrinker *s) {
+  struct tape *t       = &s->tr->shm->t;
+  struct tape *best    = &s->best;
+  struct tape *scratch = &s->scratch;
 
-  if (tcmp(t, interesting) >= 0) return false;
+  if (tcmp(scratch, best) >= 0) return false;
 
   bool accepted;
-  if ((accepted = resultcmp(base, execute(replay, tr))))
+  tload(t, scratch->w, scratch->len);
+  if ((accepted = resultcmp(s->base, execute(replay, s->tr))))
     // Counterexample is trimmed to what the predicate consumed.
-    tload(interesting, t->w, t->off);
+    tload(best, t->w, t->off);
 
   return accepted;
 }
 
 /* Attempt to delete chunks of [8, 7, ..., 1] word(s), keeping the
  * smallest failing tape at a local minimum. */
-static bool delete(struct trial *tr, struct tape *interesting,
-                   struct result base) {
-  struct tape *t   = &tr->shm->t;
-  size_t       len = interesting->len;
+static bool delete(struct shrinker *s) {
+  struct tape *best    = &s->best;
+  struct tape *scratch = &s->scratch;
+  size_t       len     = best->len;
 
   // We only advance i on unsuccessful cuts so that we do not skip words that
   // were slid into the ith index after a successful cut.
   for (size_t block = 8; block > 0; block--) {
-    for (size_t i = 0; i < interesting->len;) {
-      tload(t, interesting->w, interesting->len);
-      tcut(t, i, block);
-      if (!accept(tr, interesting, base)) i++;
+    for (size_t i = 0; i < best->len;) {
+      tload(scratch, best->w, best->len);
+      tcut(scratch, i, block);
+      if (!consider(s)) i++;
     }
   }
 
-  return len > interesting->len;
+  return len > best->len;
 }
 
 /* Attempt to zero chunks of [8, 7, ...,  1] word(s). */
-static bool zero(struct trial *tr, struct tape *interesting,
-                 struct result base) {
-  struct tape *t      = &tr->shm->t;
-  bool         zeroed = false;
+static bool zero(struct shrinker *s) {
+  struct tape *best    = &s->best;
+  struct tape *scratch = &s->scratch;
+  bool         zeroed  = false;
 
   for (size_t block = 8; block > 0; block--) {
-    for (size_t i = 0; i < interesting->len; i++) {
-      tload(t, interesting->w, interesting->len);
-      tfill(t, i, 0, block);
-      zeroed |= accept(tr, interesting, base);
+    for (size_t i = 0; i < best->len; i++) {
+      tload(scratch, best->w, best->len);
+      tfill(scratch, i, 0, block);
+      zeroed |= consider(s);
     }
   }
 
@@ -703,15 +713,15 @@ static bool zero(struct trial *tr, struct tape *interesting,
 
 /* Attempt to reduce words via a binary search which finds the smallest
  * failing word at a local minimum. */
-static bool reduce(struct trial *tr, struct tape *interesting,
-                   struct result base) {
-  struct tape *t       = &tr->shm->t;
+static bool reduce(struct shrinker *s) {
+  struct tape *best    = &s->best;
+  struct tape *scratch = &s->scratch;
   bool         reduced = false;
 
-  for (size_t i = 0; i < interesting->len; i++) {
-    if (interesting->w[i] == 0) continue;
+  for (size_t i = 0; i < best->len; i++) {
+    if (best->w[i] == 0) continue;
 
-    uint64_t hi = interesting->w[i];
+    uint64_t hi = best->w[i];
 
     // binary search for the smallest value of this word that still reproduces
     // the failure. If failures aren't monotonic in this word, this finds a
@@ -720,9 +730,9 @@ static bool reduce(struct trial *tr, struct tape *interesting,
     while (lo < hi) {
       uint64_t mid = lo + (hi - lo) / 2;
 
-      tload(t, interesting->w, interesting->len);
-      tfill(t, i, mid, 1);
-      if (accept(tr, interesting, base)) {
+      tload(scratch, best->w, best->len);
+      tfill(scratch, i, mid, 1);
+      if (consider(s)) {
         hi      = mid;
         reduced = true;
       } else
@@ -733,22 +743,31 @@ static bool reduce(struct trial *tr, struct tape *interesting,
   return reduced;
 }
 
+static bool (*passes[])(struct shrinker *) = {delete, zero, reduce, NULL};
+
 static void shrink(struct trial *tr, struct result base) {
   struct tape *t = &tr->shm->t;
+  size_t       n = t->len;
 
-  uint64_t   *w           = malloc(sizeof(uint64_t) * t->len);
-  struct tape interesting = tinit(t->len, w);
-  tload(&interesting, t->w, t->len);
+  uint64_t *w = malloc(sizeof(uint64_t) * n * 2);
+  if (!w) die("could not allocate shrink tapes");
+
+  struct shrinker s = {
+      .tr      = tr,
+      .base    = base,
+      .best    = tinit(n, w),
+      .scratch = tinit(n, w + n),
+  };
+  tload(&s.best, t->w, t->len);
 
   bool shrunk;
   do {
-    shrunk = delete(tr, &interesting, base);
-    shrunk |= zero(tr, &interesting, base);
-    shrunk |= reduce(tr, &interesting, base);
+    shrunk = false;
+    for (int i = 0; passes[i]; i++)
+      shrunk |= passes[i](&s);
   } while (shrunk);
 
-  tload(t, interesting.w, interesting.len);
-
+  tload(t, s.best.w, s.best.len);
   free(w);
 }
 
