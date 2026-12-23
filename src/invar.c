@@ -325,6 +325,12 @@ struct notes {
   char   buf[NOTES_LEN];
 };
 
+static void nclear(struct notes *n) {
+  n->len       = 0;
+  n->buf[0]    = '\0';
+  n->truncated = false;
+}
+
 struct invar_context {
   struct tape  *t;
   struct notes *n;
@@ -476,10 +482,8 @@ static void shmfree(void *shm, size_t capacity) {
 /* Trial data */
 struct trial {
   struct shared *shm;
-
-  bool exhibit;
-
-  uint64_t first;
+  struct notes  *n;
+  uint64_t       first;
 
   const struct invar_property *prop;
 };
@@ -550,7 +554,7 @@ static bool attempt(struct trial *tr) {
 
   struct invar_context ctx = {
       .t = &tr->shm->t,
-      .n = tr->exhibit ? &tr->shm->n : NULL,
+      .n = tr->n,
   };
 
   // Set timeout if configured for property.
@@ -614,14 +618,12 @@ static enum verdict replay(struct trial *tr) {
 /* Replay tape and record `note` statements to buffer. */
 static void exhibit(struct trial *tr) {
   struct notes *n = &tr->shm->n;
-  tr->exhibit     = true;
-  n->len          = 0;
-  n->buf[0]       = '\0';
-  n->truncated    = false;
+  nclear(n);
+  tr->n = n;
 
   execute(replay, tr);
 
-  tr->exhibit = false;
+  tr->n = NULL;
 }
 
 static bool isflaky(struct trial *tr, struct result base) {
