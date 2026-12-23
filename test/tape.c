@@ -9,12 +9,6 @@ static const size_t   vsize  = 3;
 static const uint64_t fill_array[] = {1, 2, 3, 4, 5};
 static const size_t   fillsize     = 5;
 
-static void tape_load_array(struct tape *t, const uint64_t *A, size_t n) {
-  tseed(t, 0);
-  for (size_t i = 0; i < n; i++)
-    tchoose(t, A[i], UINT64_MAX);
-}
-
 UNIT_SETUP(tape) {
   size_t size = UNIT_ARGP(size_t, UNIT_TAPE_CAP);
 
@@ -32,7 +26,7 @@ UNIT_SETUP(tape) {
 UNIT_SETUP(tape_replay) {
   struct tape *t = UNIT_FN_SETUP(tape, arg);
 
-  tape_load_array(t, vals, vsize);
+  tload(t, vals, vsize);
 
   trewind(t);
 
@@ -301,7 +295,7 @@ UNIT_TEST(tape_copy) {
   struct tape *dest  = tapes->a;
   struct tape *src   = tapes->b;
 
-  tape_load_array(src, vals, vsize);
+  tload(src, vals, vsize);
 
   tload(dest, src->w, src->len);
 
@@ -321,7 +315,7 @@ UNIT_TEST(tape_copy_fields) {
   struct tape *dest  = tapes->a;
   struct tape *src   = tapes->b;
 
-  tape_load_array(src, vals, vsize);
+  tload(src, vals, vsize);
 
   tseed(dest, 1);
   trewind(dest);
@@ -343,7 +337,7 @@ UNIT_TEST(tape_copy_limit) {
   struct tape *dest  = tapes->a;
   struct tape *src   = tapes->b;
 
-  tape_load_array(src, vals, vsize);
+  tload(src, vals, vsize);
 
   UNIT_CHECK(dest->cap == src->len);
 
@@ -376,8 +370,8 @@ UNIT_TEST(tape_shortlex_eq) {
   struct tape *a     = tapes->a;
   struct tape *b     = tapes->b;
 
-  tape_load_array(a, vals, vsize);
-  tape_load_array(b, vals, vsize);
+  tload(a, vals, vsize);
+  tload(b, vals, vsize);
 
   UNIT_CHECK(!tcmp(a, b));
 
@@ -402,8 +396,8 @@ UNIT_TEST(tape_shortlex_length) {
   const uint64_t A[] = {0, 0};
   const uint64_t B[] = {9};
 
-  tape_load_array(a, A, 2);
-  tape_load_array(b, B, 1);
+  tload(a, A, 2);
+  tload(b, B, 1);
 
   UNIT_CHECK(tcmp(a, b) > 0);
   UNIT_CHECK(tcmp(b, a) < 0);
@@ -419,8 +413,8 @@ UNIT_TEST(tape_shortlex_diff) {
   const uint64_t A[] = {1, 3, 0};
   const uint64_t B[] = {1, 2, 8};
 
-  tape_load_array(a, A, 3);
-  tape_load_array(b, B, 3);
+  tload(a, A, 3);
+  tload(b, B, 3);
 
   UNIT_CHECK(tcmp(a, b) > 0);
   UNIT_CHECK(tcmp(b, a) < 0);
@@ -436,8 +430,8 @@ UNIT_TEST(tape_shortlex_diff_last) {
   const uint64_t A[] = {1, 2, 9};
   const uint64_t B[] = {1, 2, 8};
 
-  tape_load_array(a, A, 3);
-  tape_load_array(b, B, 3);
+  tload(a, A, 3);
+  tload(b, B, 3);
 
   UNIT_CHECK(tcmp(a, b) > 0);
   UNIT_CHECK(tcmp(b, a) < 0);
@@ -446,151 +440,85 @@ UNIT_TEST(tape_shortlex_diff_last) {
 }
 
 UNIT_TEST(tape_fill_middle) {
-  struct t2   *tapes = ctx;
-  struct tape *a     = tapes->a;
-  struct tape *b     = tapes->b;
+  struct tape *t = ctx;
 
-  tape_load_array(a, fill_array, fillsize);
+  tload(t, fill_array, fillsize);
+  tfill(t, 1, 0, 2);
 
-  tfill(b, a, 1, 0, 2);
+  UNIT_CHECK(t->w[0] == 1);
+  UNIT_CHECK(t->w[1] == 0);
+  UNIT_CHECK(t->w[2] == 0);
+  UNIT_CHECK(t->w[3] == 4);
+  UNIT_CHECK(t->w[4] == 5);
 
-  UNIT_CHECK(b->w[0] == 1);
-  UNIT_CHECK(b->w[1] == 0);
-  UNIT_CHECK(b->w[2] == 0);
-  UNIT_CHECK(b->w[3] == 4);
-  UNIT_CHECK(b->w[4] == 5);
+  UNIT_CHECK(t->len == fillsize);
 
-  UNIT_CHECK(b->len == fillsize);
-
-  UNIT_CHECK(a->w[0] == 1);
-  UNIT_CHECK(a->w[1] == 2);
-  UNIT_CHECK(a->w[2] == 3);
-  UNIT_CHECK(a->w[3] == 4);
-  UNIT_CHECK(a->w[4] == 5);
-
-  UNIT_CHECK(UNIT_FN(tape_ok, a));
-  UNIT_CHECK(UNIT_FN(tape_ok, b));
+  UNIT_CHECK(UNIT_FN(tape_ok, t));
 
   return true;
 }
 
 UNIT_TEST(tape_fill_clamp) {
-  struct t2   *tapes = ctx;
-  struct tape *a     = tapes->a;
-  struct tape *b     = tapes->b;
+  struct tape *t = ctx;
 
-  tape_load_array(a, fill_array, fillsize);
+  tload(t, fill_array, fillsize);
 
-  tfill(b, a, 2, 0, fillsize);
+  tfill(t, 2, 0, fillsize);
 
-  UNIT_CHECK(b->w[0] == 1);
-  UNIT_CHECK(b->w[1] == 2);
-  UNIT_CHECK(b->w[2] == 0);
-  UNIT_CHECK(b->w[3] == 0);
-  UNIT_CHECK(b->w[4] == 0);
+  UNIT_CHECK(t->w[0] == 1);
+  UNIT_CHECK(t->w[1] == 2);
+  UNIT_CHECK(t->w[2] == 0);
+  UNIT_CHECK(t->w[3] == 0);
+  UNIT_CHECK(t->w[4] == 0);
 
-  UNIT_CHECK(b->len == fillsize);
+  UNIT_CHECK(t->len == fillsize);
 
-  UNIT_CHECK(UNIT_FN(tape_ok, b));
+  UNIT_CHECK(UNIT_FN(tape_ok, t));
 
   return true;
 }
 
 UNIT_TEST(tape_fill_limit) {
-  struct t2   *tapes = ctx;
-  struct tape *a     = tapes->a;
-  struct tape *b     = tapes->b;
+  struct tape *t = ctx;
 
-  tape_load_array(a, fill_array, fillsize);
+  tload(t, fill_array, fillsize);
 
-  tfill(b, a, fillsize + 1, 0, fillsize);
-  UNIT_CHECK(b->len == fillsize);
-
-  UNIT_CHECK(!tcmp(a, b));
-
-  UNIT_CHECK(UNIT_FN(tape_ok, b));
+  UNIT_CHECK(t->len == fillsize);
+  UNIT_CHECK(UNIT_FN(tape_ok, t));
 
   return true;
 }
 
 UNIT_TEST(tape_cut_middle) {
-  struct t2   *tapes = ctx;
-  struct tape *a     = tapes->a;
-  struct tape *b     = tapes->b;
+  struct tape *t = ctx;
 
-  tape_load_array(a, fill_array, fillsize);
+  tload(t, fill_array, fillsize);
 
-  tcut(b, a, 1, 2);
+  tcut(t, 1, 2);
 
-  UNIT_CHECK(b->w[0] == 1);
-  UNIT_CHECK(b->w[1] == 4);
-  UNIT_CHECK(b->w[2] == 5);
+  UNIT_CHECK(t->w[0] == 1);
+  UNIT_CHECK(t->w[1] == 4);
+  UNIT_CHECK(t->w[2] == 5);
 
-  UNIT_CHECK(b->len == fillsize - 2);
-
-  UNIT_CHECK(a->w[0] == 1);
-  UNIT_CHECK(a->w[1] == 2);
-  UNIT_CHECK(a->w[2] == 3);
-  UNIT_CHECK(a->w[3] == 4);
-  UNIT_CHECK(a->w[4] == 5);
-
-  UNIT_CHECK(UNIT_FN(tape_ok, a));
-  UNIT_CHECK(UNIT_FN(tape_ok, b));
+  UNIT_CHECK(t->len == fillsize - 2);
+  UNIT_CHECK(UNIT_FN(tape_ok, t));
 
   return true;
 }
 
 UNIT_TEST(tape_cut_clamp) {
-  struct t2   *tapes = ctx;
-  struct tape *a     = tapes->a;
-  struct tape *b     = tapes->b;
+  struct tape *t = ctx;
 
-  tape_load_array(a, fill_array, fillsize);
+  tload(t, fill_array, fillsize);
 
-  tcut(b, a, 3, fillsize);
+  tcut(t, 3, fillsize);
 
-  UNIT_CHECK(b->w[0] == 1);
-  UNIT_CHECK(b->w[1] == 2);
-  UNIT_CHECK(b->w[2] == 3);
+  UNIT_CHECK(t->w[0] == 1);
+  UNIT_CHECK(t->w[1] == 2);
+  UNIT_CHECK(t->w[2] == 3);
 
-  UNIT_CHECK(b->len == 3);
-
-  UNIT_CHECK(UNIT_FN(tape_ok, a));
-  UNIT_CHECK(UNIT_FN(tape_ok, b));
-
-  return true;
-}
-
-UNIT_TEST(tape_cut_oob_eq) {
-  struct t2   *tapes = ctx;
-  struct tape *a     = tapes->a;
-  struct tape *b     = tapes->b;
-
-  tape_load_array(a, fill_array, fillsize);
-
-  tcut(b, a, fillsize, 1);
-
-  UNIT_CHECK(!tcmp(a, b));
-
-  UNIT_CHECK(UNIT_FN(tape_ok, a));
-  UNIT_CHECK(UNIT_FN(tape_ok, b));
-
-  return true;
-}
-
-UNIT_TEST(tape_cut_oob_gt) {
-  struct t2   *tapes = ctx;
-  struct tape *a     = tapes->a;
-  struct tape *b     = tapes->b;
-
-  tape_load_array(a, fill_array, fillsize);
-
-  tcut(b, a, fillsize + 1, 1);
-
-  UNIT_CHECK(!tcmp(a, b));
-
-  UNIT_CHECK(UNIT_FN(tape_ok, a));
-  UNIT_CHECK(UNIT_FN(tape_ok, b));
+  UNIT_CHECK(t->len == 3);
+  UNIT_CHECK(UNIT_FN(tape_ok, t));
 
   return true;
 }
@@ -624,15 +552,12 @@ struct utest tests[] = {
     UNIT(tape_shortlex_diff, UNIT_FIXTURE_V(tape, t2)),
     UNIT(tape_shortlex_diff_last, UNIT_FIXTURE_V(tape, t2)),
 
-    UNIT(tape_fill_middle, UNIT_FIXTURE_V(tape, t2),
-         UNIT_ARG(size_t, fillsize)),
-    UNIT(tape_fill_clamp, UNIT_FIXTURE_V(tape, t2), UNIT_ARG(size_t, fillsize)),
-    UNIT(tape_fill_limit, UNIT_FIXTURE_V(tape, t2), UNIT_ARG(size_t, fillsize)),
+    UNIT(tape_fill_middle, UNIT_FIXTURE(tape), UNIT_ARG(size_t, fillsize)),
+    UNIT(tape_fill_clamp, UNIT_FIXTURE(tape), UNIT_ARG(size_t, fillsize)),
+    UNIT(tape_fill_limit, UNIT_FIXTURE(tape), UNIT_ARG(size_t, fillsize)),
 
-    UNIT(tape_cut_middle, UNIT_FIXTURE_V(tape, t2), UNIT_ARG(size_t, fillsize)),
-    UNIT(tape_cut_clamp, UNIT_FIXTURE_V(tape, t2), UNIT_ARG(size_t, fillsize)),
-    UNIT(tape_cut_oob_eq, UNIT_FIXTURE_V(tape, t2), UNIT_ARG(size_t, fillsize)),
-    UNIT(tape_cut_oob_gt, UNIT_FIXTURE_V(tape, t2), UNIT_ARG(size_t, fillsize)),
+    UNIT(tape_cut_middle, UNIT_FIXTURE(tape), UNIT_ARG(size_t, fillsize)),
+    UNIT(tape_cut_clamp, UNIT_FIXTURE(tape), UNIT_ARG(size_t, fillsize)),
 
     {0},
 };

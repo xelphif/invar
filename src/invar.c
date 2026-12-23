@@ -222,20 +222,15 @@ static void tload(struct tape *t, const uint64_t w[], size_t len) {
   trewind(t);
 }
 
-/* Set `n` words to `w` starting from `i`. Build tape from `src` into `t`. */
-static void tfill(struct tape *t, const struct tape *src, size_t i, uint64_t w,
-                  size_t n) {
-  tload(t, src->w, src->len);
-
+/* Set `n` words to `w` starting from `i`. */
+static void tfill(struct tape *t, size_t i, uint64_t w, size_t n) {
   for (size_t j = i; j < i + n && j < t->len; j++)
     t->w[j] = w;
 }
 
-/* Remove `n` elements starting at `i`. Build tape from `src` in `t`. */
-static void tcut(struct tape *t, const struct tape *src, size_t i, size_t n) {
-  tload(t, src->w, src->len);
-
-  if (i > src->len) return;
+/* Remove `n` elements starting at `i`. */
+static void tcut(struct tape *t, size_t i, size_t n) {
+  if (i > t->len) return;
 
   n = n > t->len - i ? t->len - i : n;
 
@@ -675,7 +670,8 @@ static bool delete(struct trial *tr, struct tape *interesting,
   // were slid into the ith index after a successful cut.
   for (size_t block = 8; block > 0; block--) {
     for (size_t i = 0; i < interesting->len;) {
-      tcut(t, interesting, i, block);
+      tload(t, interesting->w, interesting->len);
+      tcut(t, i, block);
       if (!accept(tr, interesting, base)) i++;
     }
   }
@@ -691,7 +687,8 @@ static bool zero(struct trial *tr, struct tape *interesting,
 
   for (size_t block = 8; block > 0; block--) {
     for (size_t i = 0; i < interesting->len; i++) {
-      tfill(t, interesting, i, 0, block);
+      tload(t, interesting->w, interesting->len);
+      tfill(t, i, 0, block);
       zeroed |= accept(tr, interesting, base);
     }
   }
@@ -718,7 +715,8 @@ static bool reduce(struct trial *tr, struct tape *interesting,
     while (lo < hi) {
       uint64_t mid = lo + (hi - lo) / 2;
 
-      tfill(t, interesting, i, mid, 1);
+      tload(t, interesting->w, interesting->len);
+      tfill(t, i, mid, 1);
       if (accept(tr, interesting, base)) {
         hi      = mid;
         reduced = true;
