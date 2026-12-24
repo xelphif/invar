@@ -988,44 +988,27 @@ static bool match(const char *pattern, const char *name) {
   return !fnmatch(pattern, name, 0);
 }
 
-/* Ensure each pattern in a selector has at least one match. */
-static const char *unmatched(const struct invar_specification *spec,
-                             struct options                    opts) {
-  if (!opts.patterns) return NULL;
+/* Copy matching properties to out (NULL patterns = all). Returns the first
+ * pattern that matched nothing, or NULL. */
+static const char *pick(const struct invar_property *props, char **patterns,
+                        struct invar_property *out) {
+  size_t np = 0;
+  while (patterns && patterns[np])
+    np++;
+  bool hit[np + 1] = {};
 
-  for (char **pattern = opts.patterns; *pattern; pattern++) {
-    const struct invar_property *p;
-    for (p = spec->props; p->predicate; p++)
-      if (match(*pattern, p->name)) break;
-
-    if (!p->predicate) return *pattern;
-  }
-
-  return NULL;
-}
-
-/* Construct a property array based on the patterns in the selector. If there
- * are no patterns, we return all properties. */
-static int map(const struct invar_property *props, struct options *opts,
-               struct invar_property *out) {
-  int i = 0;
-
+  size_t i = 0;
   for (const struct invar_property *p = props; p->predicate; p++) {
-    if (!opts->patterns) {
-      out[i++] = *p;
-      continue;
-    }
-
-    for (char **pattern = opts->patterns; *pattern; pattern++)
-      if (match(*pattern, p->name)) {
-        out[i++] = *p;
-        break;
-      }
+    bool take = !patterns;
+    for (size_t j = 0; j < np; j++)
+      if (match(patterns[j], p->name)) take = hit[j] = true;
+    if (take) out[i++] = *p;
   }
-
   out[i] = (struct invar_property){0};
 
-  return i;
+  for (size_t j = 0; j < np; j++)
+    if (!hit[j]) return patterns[j];
+  return NULL;
 }
 
 struct plan {
@@ -1047,9 +1030,8 @@ struct plan {
 static struct plan plan(const struct invar_specification *spec, uint64_t *w,
                         size_t n, struct options *opts,
                         struct invar_property *selection) {
-  // Construct a specification only consisting of selected properties.
-  int selected = map(spec->props, opts, selection);
 
+  // Construct a specification only consisting of selected properties.
   uint64_t runseed;
   if (opts->env.seed)
     runseed = opts->env.seed;
@@ -1058,7 +1040,7 @@ static struct plan plan(const struct invar_specification *spec, uint64_t *w,
   else
     runseed = getseed();
 
-  for (int i = 0; i < selected; i++) {
+  for (int i = 0; selection[i].predicate; i++) {
     selection[i].cfg = resolve(&selection[i], spec->cfg, opts, runseed);
 
     if (!cfgvalid(selection[i].cfg))
@@ -1355,12 +1337,12 @@ int invar_entry(const struct invar_specification *spec, int argc,
       usage(stderr, argv[0], 2, "bad base64 string");
   }
 
+  struct invar_property selection[size + 1] = {};
+
   // Check if any patterns do not match any property names and error out.
-  const char *unseen = unmatched(spec, opts);
+  const char *unseen = pick(spec->props, opts.patterns, selection);
   if (unseen)
     usage(stderr, argv[0], 2, "no properties match pattern %s", unseen);
-
-  struct invar_property selection[size + 1] = {};
 
   const struct plan manifest = plan(spec, w, nwords, &opts, selection);
 
