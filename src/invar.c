@@ -811,12 +811,11 @@ static void pfield(const struct printer *pr, char *mark, const char *label,
 #define palert(printer, label, fmt, ...) \
   pfield(printer, "!", label, fmt __VA_OPT__(, ) __VA_ARGS__)
 
-static void phead(const struct printer             *pr,
-                  const struct invar_specification *spec, char **patterns) {
+static void phead(const struct printer *pr, const char *name, uint64_t seed,
+                  char **patterns) {
   if (pr->single) return;
 
-  fprintf(pr->stream, "Verifying '%s' (seed: 0x%016" PRIx64, spec->name,
-          spec->cfg.seed);
+  fprintf(pr->stream, "Verifying '%s' (seed: 0x%016" PRIx64, name, seed);
 
   if (patterns) {
     fprintf(pr->stream, ", patterns: ");
@@ -926,6 +925,21 @@ static void psum(const struct printer *pr, int ac[ERR + 1]) {
 }
 
 /*
+ * options
+ */
+
+struct options {
+  char   **patterns; // patterns we are using to filter property
+  bool     single;   // if we are only running one property
+  bool     dump;     // if we are dumping a tape
+  uint64_t first;    // first iteration to run
+
+  struct invar_config env;
+
+  const char *tape; // tape passed in via --load
+};
+
+/*
  * configuration
  */
 
@@ -938,20 +952,27 @@ static struct invar_config overlay(struct invar_config base,
   return top;
 }
 
-/* Resolve the effective configuration, maintaining configuration
- * precedence. */
-static struct invar_config cfgresolve(const struct invar_property *p,
-                                      const struct invar_config    env,
-                                      const struct invar_config    inherited) {
+static const struct invar_config defaults = {
+    .trials   = PROP_DEFAULT_TRIALS,
+    .replays  = PROP_DEFAULT_REPLAYS,
+    .capacity = TAPE_DEFAULT_CAP,
+};
 
-  // We overlay all three configurations based on precedence.
-  struct invar_config cfg = overlay(inherited, overlay(p->cfg, env));
+/* env -> prop -> spec -> defaults; then the seed rule. */
+static struct invar_config resolve(const struct invar_property *p,
+                                   const struct invar_config    spec,
+                                   const struct options *o, uint64_t runseed) {
+  struct invar_config c =
+      overlay(defaults, overlay(spec, overlay(p->cfg, o->env)));
 
-  // We prioritize a pinned seed in the property config, defaulting to our
-  // inherited seed hashed with the property name.
-  cfg.seed = p->cfg.seed ? p->cfg.seed : inherited.seed ^ hash(p->name);
+  if (o->single && o->env.seed)
+    c.seed = o->env.seed; // -s names this property's seed
+  else if (p->cfg.seed)
+    c.seed = p->cfg.seed; // pinned in the table
+  else
+    c.seed = runseed ^ hash(p->name);
 
-  return cfg;
+  return c;
 }
 
 static bool cfgvalid(struct invar_config c) {
@@ -962,17 +983,6 @@ static bool cfgvalid(struct invar_config c) {
  * selection
  */
 
-struct selection {
-  char   **patterns; // patterns we are using to filter property
-  bool     single;   // if we are only running one property
-  bool     dump;     // if we are dumping a tape
-  uint64_t first;    // first iteration to run
-
-  struct invar_config env;
-
-  const char *tape; // tape passed in via --load
-};
-
 /* Match by globbing the property names. */
 static bool match(const char *pattern, const char *name) {
   return !fnmatch(pattern, name, 0);
@@ -980,10 +990,10 @@ static bool match(const char *pattern, const char *name) {
 
 /* Ensure each pattern in a selector has at least one match. */
 static const char *unmatched(const struct invar_specification *spec,
-                             struct selection                  selector) {
-  if (!selector.patterns) return NULL;
+                             struct options                    opts) {
+  if (!opts.patterns) return NULL;
 
-  for (char **pattern = selector.patterns; *pattern; pattern++) {
+  for (char **pattern = opts.patterns; *pattern; pattern++) {
     const struct invar_property *p;
     for (p = spec->props; p->predicate; p++)
       if (match(*pattern, p->name)) break;
@@ -996,17 +1006,17 @@ static const char *unmatched(const struct invar_specification *spec,
 
 /* Construct a property array based on the patterns in the selector. If there
  * are no patterns, we return all properties. */
-static int map(const struct invar_property *props, struct selection selector,
+static int map(const struct invar_property *props, struct options *opts,
                struct invar_property *out) {
   int i = 0;
 
   for (const struct invar_property *p = props; p->predicate; p++) {
-    if (!selector.patterns) {
+    if (!opts->patterns) {
       out[i++] = *p;
       continue;
     }
 
-    for (char **pattern = selector.patterns; *pattern; pattern++)
+    for (char **pattern = opts->patterns; *pattern; pattern++)
       if (match(*pattern, p->name)) {
         out[i++] = *p;
         break;
@@ -1019,7 +1029,9 @@ static int map(const struct invar_property *props, struct selection selector,
 }
 
 struct plan {
-  struct invar_specification spec;
+  uint64_t               seed;
+  const char            *name;
+  struct invar_property *selection;
 
   uint64_t *w;
   size_t    len;
@@ -1033,46 +1045,33 @@ struct plan {
  * iteration if applicable. `selection` array must be initialized to n + 1, with
  * n being the amount of properties in the specification. */
 static struct plan plan(const struct invar_specification *spec, uint64_t *w,
-                        size_t n, struct selection selector,
+                        size_t n, struct options *opts,
                         struct invar_property *selection) {
   // Construct a specification only consisting of selected properties.
-  int selected = map(spec->props, selector, selection);
+  int selected = map(spec->props, opts, selection);
 
-  // If we have only matched a single property with a literal pattern, we must
-  // set the seed of the sole property we selected so that this seed takes
-  // priority.
-  if (selector.single && selector.env.seed)
-    selection[0].cfg.seed = selector.env.seed;
-
-  // Calculate effective config based on the following precedence:
-  //
-  //    env -> prop -> spec -> defaults
-  //
-  // Seeds are decided at the property level.
-  const struct invar_config defaults = {
-      .seed     = getseed(),
-      .trials   = PROP_DEFAULT_TRIALS,
-      .replays  = PROP_DEFAULT_REPLAYS,
-      .capacity = TAPE_DEFAULT_CAP,
-  };
-
-  const struct invar_specification effective = {
-      .name  = spec->name,
-      .props = selection,
-      .cfg   = overlay(defaults, overlay(spec->cfg, selector.env)),
-  };
+  uint64_t runseed;
+  if (opts->env.seed)
+    runseed = opts->env.seed;
+  else if (spec->cfg.seed)
+    runseed = spec->cfg.seed;
+  else
+    runseed = getseed();
 
   for (int i = 0; i < selected; i++) {
-    selection[i].cfg = cfgresolve(&selection[i], selector.env, effective.cfg);
+    selection[i].cfg = resolve(&selection[i], spec->cfg, opts, runseed);
 
     if (!cfgvalid(selection[i].cfg))
       die("configuration for %s is not valid", selection[i].name);
   }
 
   return (struct plan){
-      .spec     = effective,
-      .patterns = selector.patterns,
-      .first    = selector.first,
+      .name      = spec->name,
+      .seed      = runseed,
+      .selection = selection,
+
+      .patterns = opts->patterns,
+      .first    = opts->first,
 
       .w   = w,
       .len = n,
@@ -1132,14 +1131,12 @@ static enum verdict check(const struct plan           *manifest,
 /* Verify a specification. */
 static int verify(const struct plan *manifest, const struct printer *pr) {
 
-  const struct invar_specification *spec = &manifest->spec;
-
   int ac[ERR + 1] = {0};
 
-  phead(pr, spec, manifest->patterns);
+  phead(pr, manifest->name, manifest->seed, manifest->patterns);
 
-  for (const struct invar_property *prop = spec->props; prop->predicate != NULL;
-       prop++)
+  for (const struct invar_property *prop = manifest->selection;
+       prop->predicate != NULL; prop++)
     ac[check(manifest, prop, pr)]++;
 
   psum(pr, ac);
@@ -1208,9 +1205,9 @@ enum opts {
   OPT_NOFORK = UCHAR_MAX + 1,
 };
 
-static struct selection parse(int argc, char *argv[]) {
+static struct options parse(int argc, char *argv[]) {
 
-  struct selection selector = {0};
+  struct options opts = {0};
 
   int  opt;
   bool iter = false;
@@ -1230,7 +1227,7 @@ static struct selection parse(int argc, char *argv[]) {
          -1) {
     switch (opt) {
     case OPT_NOFORK:
-      selector.env.inprocess = true;
+      opts.env.inprocess = true;
       break;
 
     case 'h':
@@ -1238,14 +1235,14 @@ static struct selection parse(int argc, char *argv[]) {
 
     case 's':
       char delimiter = ':';
-      if (!uparse(optarg, &selector.env.seed, UINT64_MAX, delimiter, 16) ||
-          selector.env.seed == 0)
+      if (!uparse(optarg, &opts.env.seed, UINT64_MAX, delimiter, 16) ||
+          opts.env.seed == 0)
         usage(stderr, argv[0], 2, "invalid seed: %s", optarg);
 
       char *rest = strchr(optarg, delimiter);
       if (rest) {
         iter = true;
-        if (!uparse(rest + 1, &selector.first, INT_MAX, 0, 10))
+        if (!uparse(rest + 1, &opts.first, INT_MAX, 0, 10))
           usage(stderr, argv[0], 2, "invalid iteration: %s", optarg);
       }
 
@@ -1256,7 +1253,7 @@ static struct selection parse(int argc, char *argv[]) {
       if (!uparse(optarg, &n, INT_MAX, 0, 10) || n == 0)
         usage(stderr, argv[0], 2, "invalid trial count: %s", optarg);
 
-      selector.env.trials = n;
+      opts.env.trials = n;
       break;
 
     case 'r':
@@ -1264,15 +1261,15 @@ static struct selection parse(int argc, char *argv[]) {
       if (!uparse(optarg, &x, INT_MAX, 0, 10) || x < 1)
         usage(stderr, argv[0], 2, "invalid replay count: %s", optarg);
 
-      selector.env.replays = x;
+      opts.env.replays = x;
       break;
 
     case 'd':
-      selector.dump = true;
+      opts.dump = true;
       break;
 
     case 'l':
-      selector.tape = optarg;
+      opts.tape = optarg;
       break;
 
     case '?':
@@ -1284,22 +1281,21 @@ static struct selection parse(int argc, char *argv[]) {
   }
 
   if (iter) {
-    selector.env.trials = 1;
+    opts.env.trials = 1;
   }
 
-  if (argc - optind == 1 && !strpbrk(argv[optind], "*?[\\"))
-    selector.single = true;
+  if (argc - optind == 1 && !strpbrk(argv[optind], "*?[\\")) opts.single = true;
 
-  if (!selector.single && (selector.dump || selector.tape))
+  if (!opts.single && (opts.dump || opts.tape))
     usage(stderr, argv[0], 2,
           "dump/load operations require a single property selection");
 
-  if (selector.env.seed && selector.tape)
+  if (opts.env.seed && opts.tape)
     usage(stderr, argv[0], 2, "--load cannot be combined with --seed");
 
-  selector.patterns = optind < argc ? &argv[optind] : NULL;
+  opts.patterns = optind < argc ? &argv[optind] : NULL;
 
-  return selector;
+  return opts;
 }
 
 /*
@@ -1333,21 +1329,21 @@ int invar_entry(const struct invar_specification *spec, int argc,
 
   size_t size = validate(spec);
 
-  struct selection selector = parse(argc, argv);
+  struct options opts = parse(argc, argv);
 
   struct printer pr = {
       .stream = stdout,
       .cmd    = argv[0],
-      .single = selector.single,
-      .dump   = selector.dump,
-      .loaded = selector.tape,
+      .single = opts.single,
+      .dump   = opts.dump,
+      .loaded = opts.tape,
   };
 
   // Set up words if loading
   uint64_t *w      = NULL;
   size_t    nwords = 0;
-  if (selector.tape) {
-    size_t n = strlen(selector.tape);
+  if (opts.tape) {
+    size_t n = strlen(opts.tape);
     nwords   = b64words(n);
 
     if (!nwords) usage(stderr, argv[0], 2, "load with no tape");
@@ -1355,20 +1351,20 @@ int invar_entry(const struct invar_specification *spec, int argc,
     w = malloc(sizeof(uint64_t) * nwords);
     if (!w) die("could not allocate words buffer");
 
-    if (!b64dec(selector.tape, n, w, &nwords))
+    if (!b64dec(opts.tape, n, w, &nwords))
       usage(stderr, argv[0], 2, "bad base64 string");
   }
 
   // Check if any patterns do not match any property names and error out.
-  const char *unseen = unmatched(spec, selector);
+  const char *unseen = unmatched(spec, opts);
   if (unseen)
     usage(stderr, argv[0], 2, "no properties match pattern %s", unseen);
 
   struct invar_property selection[size + 1] = {};
 
-  const struct plan manifest = plan(spec, w, nwords, selector, selection);
+  const struct plan manifest = plan(spec, w, nwords, &opts, selection);
 
-  if (selector.tape && nwords > selection[0].cfg.capacity)
+  if (opts.tape && nwords > selection[0].cfg.capacity)
     usage(stderr, argv[0], 2, "loaded tape larger than capacity");
 
   int o = verify(&manifest, &pr);
