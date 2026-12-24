@@ -772,15 +772,29 @@ static void shrink(struct trial *tr, struct result base) {
 }
 
 /*
+ * options
+ */
+
+struct options {
+  char   **patterns; // patterns we are using to filter property
+  bool     single;   // if we are only running one property
+  bool     dump;     // if we are dumping a tape
+  uint64_t first;    // first iteration to run
+
+  struct invar_config env;
+
+  uint64_t *w;
+  size_t    len;
+};
+
+/*
  * reporting
  */
 
 struct printer {
-  FILE       *stream;
-  bool        single;
-  bool        dump;
-  bool        loaded;
-  const char *cmd;
+  FILE                 *stream;
+  const char           *cmd;
+  const struct options *o;
 };
 
 static const char *result_str[] = {
@@ -813,7 +827,7 @@ static void pfield(const struct printer *pr, char *mark, const char *label,
 
 static void phead(const struct printer *pr, const char *name, uint64_t seed,
                   char **patterns) {
-  if (pr->single) return;
+  if (pr->o->single) return;
 
   fprintf(pr->stream, "Verifying '%s' (seed: 0x%016" PRIx64, name, seed);
 
@@ -848,31 +862,28 @@ static void pstatus(const struct printer *pr, enum verdict v,
   fprintf(pr->stream, "%-*s %s\n", INDENT, str, name);
 }
 
-static void pdump(FILE *stream, const struct tape *t) {
+static void pdump(const struct printer *pr, const struct tape *t) {
   char *str = malloc(b64size(t->len) + 1);
 
   if (!str) die("could not allocate buffer for tape dump");
 
   b64enc(str, t->w, t->len);
-  fprintf(stream, "%s\n", str);
+  fprintf(pr->stream, "%s\n", str);
 
   free(str);
 }
 
 static void pprop(const struct printer *pr, const struct invar_property *prop,
-                  const struct result *r, const struct notes *n,
-                  const struct tape *t, bool flaky) {
-
-  if (pr->dump) {
-    if (r->v == FAIL && !flaky) pdump(pr->stream, t);
-    return;
-  }
+                  const struct result *r, const struct shared *shm,
+                  bool flaky) {
+  const struct notes *n = &shm->n;
+  const struct tape  *t = &shm->t;
 
   pstatus(pr, r->v, prop->name);
 
   if (r->v == OK) return;
 
-  if (pr->loaded) {
+  if (pr->o->w) {
     if (r->v == SKIP)
       pdetail(pr, "tape", "loaded, exhausted at word %zu", t->len);
     else
@@ -902,14 +913,14 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
 
   pnotes(pr, n);
 
-  if (pr->single || r->v != FAIL) return;
+  if (pr->o->single || r->v != FAIL) return;
 
   pdetail(pr, "rerun", "%s %s -s 0x%016" PRIx64 ":%d", pr->cmd, prop->name,
           prop->cfg.seed, r->iter);
 }
 
 static void psum(const struct printer *pr, int ac[ERR + 1]) {
-  if (pr->single) return;
+  if (pr->o->single) return;
 
   int passed  = ac[OK];
   int failed  = ac[FAIL];
@@ -923,24 +934,6 @@ static void psum(const struct printer *pr, int ac[ERR + 1]) {
 
   fprintf(pr->stream, " (%d properties)\n", passed + failed + skipped + errors);
 }
-
-/*
- * options
- */
-
-struct options {
-  char   **patterns; // patterns we are using to filter property
-  bool     single;   // if we are only running one property
-  bool     dump;     // if we are dumping a tape
-  uint64_t first;    // first iteration to run
-
-  struct invar_config env;
-
-  const char *tape; // tape passed in via --load
-
-  uint64_t *w;
-  size_t    len;
-};
 
 /*
  * configuration
@@ -1032,8 +1025,7 @@ static enum verdict check(const struct options        *opts,
       .first = opts->first,
   };
 
-  struct tape  *t = &tr.shm->t;
-  struct notes *n = &tr.shm->n;
+  struct tape *t = &tr.shm->t;
 
   *t = tinit(prop->cfg.capacity, shm->w);
 
@@ -1057,7 +1049,10 @@ static enum verdict check(const struct options        *opts,
     }
   }
 
-  pprop(pr, prop, &base, n, t, flaky);
+  if (opts->dump) {
+    if (base.v == FAIL && !flaky) pdump(pr, t);
+  } else
+    pprop(pr, prop, &base, shm, flaky);
 
   shmfree(shm, prop->cfg.capacity);
 
@@ -1146,8 +1141,9 @@ static struct options parse(int argc, char *argv[]) {
 
   struct options opts = {0};
 
-  int  opt;
-  bool iter = false;
+  int         opt;
+  bool        iter = false;
+  const char *tape = NULL;
 
   struct option long_options[] = {
       {"seed",    required_argument, NULL, 's'       },
@@ -1206,7 +1202,7 @@ static struct options parse(int argc, char *argv[]) {
       break;
 
     case 'l':
-      opts.tape = optarg;
+      tape = optarg;
       break;
 
     case '?':
@@ -1223,14 +1219,28 @@ static struct options parse(int argc, char *argv[]) {
 
   if (argc - optind == 1 && !strpbrk(argv[optind], "*?[\\")) opts.single = true;
 
-  if (!opts.single && (opts.dump || opts.tape))
+  if (!opts.single && (opts.dump || tape))
     usage(stderr, argv[0], 2,
           "dump/load operations require a single property selection");
 
-  if (opts.env.seed && opts.tape)
+  if (opts.env.seed && tape)
     usage(stderr, argv[0], 2, "--load cannot be combined with --seed");
 
   opts.patterns = optind < argc ? &argv[optind] : NULL;
+
+  // Set up words if loading
+  if (tape) {
+    size_t len = strlen(tape);
+    opts.len   = b64words(len);
+
+    if (!opts.len) usage(stderr, argv[0], 2, "load with no tape");
+
+    opts.w = malloc(sizeof(uint64_t) * opts.len);
+    if (!opts.w) die("could not allocate words buffer");
+
+    if (!b64dec(tape, len, opts.w, &opts.len))
+      usage(stderr, argv[0], 2, "bad base64 string");
+  }
 
   return opts;
 }
@@ -1279,29 +1289,13 @@ int invar_entry(const struct invar_specification *spec, int argc,
     if (!cfgvalid(p->cfg)) die("configuration for %s is not valid", p->name);
   }
 
-  // Set up words if loading
-  if (o.tape) {
-    size_t len = strlen(o.tape);
-    o.len      = b64words(len);
-
-    if (!o.len) usage(stderr, argv[0], 2, "load with no tape");
-
-    o.w = malloc(sizeof(uint64_t) * o.len);
-    if (!o.w) die("could not allocate words buffer");
-
-    if (!b64dec(o.tape, len, o.w, &o.len))
-      usage(stderr, argv[0], 2, "bad base64 string");
-  }
-
-  if (o.tape && o.len > props[0].cfg.capacity)
+  if (o.w && o.len > props[0].cfg.capacity)
     usage(stderr, argv[0], 2, "loaded tape larger than capacity");
 
   struct printer pr = {
       .stream = stdout,
       .cmd    = argv[0],
-      .single = o.single,
-      .dump   = o.dump,
-      .loaded = o.tape,
+      .o      = &o,
   };
 
   int rc = verify(spec->name, runseed, props, &o, &pr);
