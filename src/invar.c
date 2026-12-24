@@ -937,6 +937,9 @@ struct options {
   struct invar_config env;
 
   const char *tape; // tape passed in via --load
+
+  uint64_t *w;
+  size_t    len;
 };
 
 /*
@@ -1011,61 +1014,12 @@ static const char *pick(const struct invar_property *props, char **patterns,
   return NULL;
 }
 
-struct plan {
-  uint64_t               seed;
-  const char            *name;
-  struct invar_property *selection;
-
-  uint64_t *w;
-  size_t    len;
-
-  char   **patterns;
-  uint64_t first;
-};
-
-/* Compute the manifest for the run. The manifest is the effective configuration
- * of the specification and every selected property, along with the first
- * iteration if applicable. `selection` array must be initialized to n + 1, with
- * n being the amount of properties in the specification. */
-static struct plan plan(const struct invar_specification *spec, uint64_t *w,
-                        size_t n, struct options *opts,
-                        struct invar_property *selection) {
-
-  // Construct a specification only consisting of selected properties.
-  uint64_t runseed;
-  if (opts->env.seed)
-    runseed = opts->env.seed;
-  else if (spec->cfg.seed)
-    runseed = spec->cfg.seed;
-  else
-    runseed = getseed();
-
-  for (int i = 0; selection[i].predicate; i++) {
-    selection[i].cfg = resolve(&selection[i], spec->cfg, opts, runseed);
-
-    if (!cfgvalid(selection[i].cfg))
-      die("configuration for %s is not valid", selection[i].name);
-  }
-
-  return (struct plan){
-      .name      = spec->name,
-      .seed      = runseed,
-      .selection = selection,
-
-      .patterns = opts->patterns,
-      .first    = opts->first,
-
-      .w   = w,
-      .len = n,
-  };
-}
-
 /*
  * verification
  */
 
 /* Check a property and return a verdict. */
-static enum verdict check(const struct plan           *manifest,
+static enum verdict check(const struct options        *opts,
                           const struct invar_property *prop,
                           const struct printer        *pr) {
 
@@ -1075,7 +1029,7 @@ static enum verdict check(const struct plan           *manifest,
       .prop = prop,
       .shm  = shm,
 
-      .first = manifest->first,
+      .first = opts->first,
   };
 
   struct tape  *t = &tr.shm->t;
@@ -1084,8 +1038,8 @@ static enum verdict check(const struct plan           *manifest,
   *t = tinit(prop->cfg.capacity, shm->w);
 
   struct result base;
-  if (manifest->w) {
-    tload(t, manifest->w, manifest->len);
+  if (opts->w) {
+    tload(t, opts->w, opts->len);
     base = execute(replay, &tr);
   } else
     base = execute(run, &tr);
@@ -1111,15 +1065,16 @@ static enum verdict check(const struct plan           *manifest,
 }
 
 /* Verify a specification. */
-static int verify(const struct plan *manifest, const struct printer *pr) {
+static int verify(const char *name, uint64_t seed, struct invar_property *props,
+                  struct options *opts, const struct printer *pr) {
 
   int ac[ERR + 1] = {0};
 
-  phead(pr, manifest->name, manifest->seed, manifest->patterns);
+  phead(pr, name, seed, opts->patterns);
 
-  for (const struct invar_property *prop = manifest->selection;
-       prop->predicate != NULL; prop++)
-    ac[check(manifest, prop, pr)]++;
+  for (const struct invar_property *prop = props; prop->predicate != NULL;
+       prop++)
+    ac[check(opts, prop, pr)]++;
 
   psum(pr, ac);
 
@@ -1308,50 +1263,48 @@ static size_t validate(const struct invar_specification *spec) {
 
 int invar_entry(const struct invar_specification *spec, int argc,
                 char *argv[]) {
+  size_t         n = validate(spec);
+  struct options o = parse(argc, argv);
 
-  size_t size = validate(spec);
+  struct invar_property props[n + 1] = {};
+  const char           *unseen       = pick(spec->props, o.patterns, props);
+  if (unseen)
+    usage(stderr, argv[0], 2, "no properties match pattern %s", unseen);
 
-  struct options opts = parse(argc, argv);
+  uint64_t runseed = o.env.seed       ? o.env.seed
+                     : spec->cfg.seed ? spec->cfg.seed
+                                      : getseed();
+  for (struct invar_property *p = props; p->predicate; p++) {
+    p->cfg = resolve(p, spec->cfg, &o, runseed);
+    if (!cfgvalid(p->cfg)) die("configuration for %s is not valid", p->name);
+  }
+
+  // Set up words if loading
+  if (o.tape) {
+    size_t len = strlen(o.tape);
+    o.len      = b64words(len);
+
+    if (!o.len) usage(stderr, argv[0], 2, "load with no tape");
+
+    o.w = malloc(sizeof(uint64_t) * o.len);
+    if (!o.w) die("could not allocate words buffer");
+
+    if (!b64dec(o.tape, len, o.w, &o.len))
+      usage(stderr, argv[0], 2, "bad base64 string");
+  }
+
+  if (o.tape && o.len > props[0].cfg.capacity)
+    usage(stderr, argv[0], 2, "loaded tape larger than capacity");
 
   struct printer pr = {
       .stream = stdout,
       .cmd    = argv[0],
-      .single = opts.single,
-      .dump   = opts.dump,
-      .loaded = opts.tape,
+      .single = o.single,
+      .dump   = o.dump,
+      .loaded = o.tape,
   };
 
-  // Set up words if loading
-  uint64_t *w      = NULL;
-  size_t    nwords = 0;
-  if (opts.tape) {
-    size_t n = strlen(opts.tape);
-    nwords   = b64words(n);
-
-    if (!nwords) usage(stderr, argv[0], 2, "load with no tape");
-
-    w = malloc(sizeof(uint64_t) * nwords);
-    if (!w) die("could not allocate words buffer");
-
-    if (!b64dec(opts.tape, n, w, &nwords))
-      usage(stderr, argv[0], 2, "bad base64 string");
-  }
-
-  struct invar_property selection[size + 1] = {};
-
-  // Check if any patterns do not match any property names and error out.
-  const char *unseen = pick(spec->props, opts.patterns, selection);
-  if (unseen)
-    usage(stderr, argv[0], 2, "no properties match pattern %s", unseen);
-
-  const struct plan manifest = plan(spec, w, nwords, &opts, selection);
-
-  if (opts.tape && nwords > selection[0].cfg.capacity)
-    usage(stderr, argv[0], 2, "loaded tape larger than capacity");
-
-  int o = verify(&manifest, &pr);
-
-  free(manifest.w);
-
-  return o;
+  int rc = verify(spec->name, runseed, props, &o, &pr);
+  free(o.w);
+  return rc;
 }
