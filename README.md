@@ -5,13 +5,19 @@
 [![C23](https://img.shields.io/badge/C-23-blue)](#building)
 [![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey)](#building)
 
-Simple property-based testing framework for small C projects, inspired by works like QuickCheck and Hypothesis. It uses a choice sequence implementation for internal shrinking with each property and shrinking pass isolated in a forked child process.
+A simple property-based testing framework for small C projects, inspired by works like QuickCheck and Hypothesis. Rather than testing a function against individual cases, we state a property that must hold for every input, and `invar` searches for an input that violates it.
+
+- **Internal shrinking.** Every random draw is recorded on a tape (a *choice sequence*). We shrink the tape instead of the generated value, so our generators shrink without any extra code.
+- **Process isolation.** Trials and shrink attempts run in forked child processes, so a predicate that crashes, exits, or hangs (given a timeout) is reported like any other failure.
+- **Reproducible failures.** Each failure is reported with a seed, an iteration, and the command that runs it again.
 
 ## Example
 
-To define a property, we include `invar.h` and use the provided convenience macros and functions to construct our predicate:
+To define a property, we include `invar.h` and use the provided macros and functions to construct our predicate:
 
 ```C
+#include <stdlib.h>
+
 #include "invar.h"
 
 int add(int a, int b) {
@@ -26,18 +32,12 @@ INVAR_PROPERTY(commutativity) {
 }
 ```
 
-We can also define generators, which allow for generation of more complex data types:
+We can also define generators, which allow for the generation of more complex data types:
 
 ```C
-#include <stdlib.h>
-
-void vec_free(void *v) {
-  free(v);
-}
-
-INVAR_GENERATOR(void *, genv3) {
+INVAR_GENERATOR(int *, genv3) {
   int *v = malloc(sizeof(int) * 3);
-  invar_defer(ctx, vec_free, v); // Defer to free after property trial
+  invar_defer(ctx, NULL, v); // free v once the trial is over
 
   for (int i = 0; i < 3; i++)
     v[i] = invar_draw_range(ctx, 0, 100);
@@ -45,8 +45,10 @@ INVAR_GENERATOR(void *, genv3) {
   return v;
 }
 
-INVAR_PROPERTY(vec_lt_100) {
+INVAR_PROPERTY(vec_le_50) {
   int *v = genv3(ctx);
+
+  invar_note(ctx, "v = [%d, %d, %d]", v[0], v[1], v[2]);
 
   for (int i = 0; i < 3; i++)
     if (v[i] > 50) return false;
@@ -55,125 +57,173 @@ INVAR_PROPERTY(vec_lt_100) {
 }
 ```
 
-Where `invar_defer` pushes our free callback to a LIFO stack to cleanup after our predicate has executed. Once we have our structures and predicates defined, we can register them to our property table, set up our specification, and instruct the harness to verify:
+Where `invar_defer` pushes a cleanup callback to a LIFO stack which is unwound after our predicate has returned (`NULL` defaults to `free`), and `invar_note` describes the input for the final report. The property `vec_le_50` is false by design, since our generator draws values up to 100.
+
+Once we have our generators and predicates defined, we register the properties in a table, set up our specification, and instruct the harness to verify it:
 
 ```C
 struct invar_property props[] = {
   INVAR_PROP(commutativity),
-  INVAR_PROP(vec_lt_100, .iterations = 50),
+  INVAR_PROP(vec_le_50, .trials = 50),
   {0},
 };
 
 struct invar_specification spec = {
-  .name = "hello_world",
+  .name  = "hello_world",
   .props = props,
 };
 
 INVAR_VERIFY(&spec)
 ```
 
-`invar` will then generate data based on the generators we have defined, and test our predicates. If we find failing inputs, then by default, invar will attempt to shrink our inputs as much as it can (given that our predicates/generators are deterministic).
-
-Running the `hello_world` specification with seed `0xdeadbeefdeadbeef` and `invar_note(ctx, "v = [%d, %d, %d]", …)` invoked from the `vec_lt_100` predicate yields:
+Running the specification with `-s 0xdeadbeefdeadbeef` yields:
 
 ```
-Verifying 'hello_world' specification with seed 0xdeadbeefdeadbeef
-  OK   commutativity
-  FAIL vec_lt_100
-       seed:    0x48758ca8f45cd2f1, iteration 0
+Verifying 'hello_world' (seed: 0xdeadbeefdeadbeef)
+OK   commutativity
+FAIL vec_le_50
+     seed: 0xe6c25224bf8ba440, iteration 0
+     |  v = [0, 51, 0]
+     rerun: ./spec vec_le_50 -s 0xe6c25224bf8ba440:0
 
-       counterexample:
-         v = [51, 0, 0]
-
-  **** summary
-       passed:  1
-       failed:  1
-       skipped: 0
-       total:   2
+1 passed, 1 failed, 0 skipped (2 properties)
 ```
 
-The harness found the local minimal failing example (which is just a vector with one element over 50) and reported it to us as instructed by `invar_note`. It is important to note that as of now, the harness will find a *local minimum* since `reduce` uses a binary search (i.e. if a property fails at a specific number such as 25, it may not find that number with the current implementation).
+The harness found a failing vector and shrank it until two elements were zero and the third was 51, the smallest value that violates our property.
 
 A fleshed out example is available in [example/bst.c](example/bst.c).
 
 ## Building
 
-`invar` targets the C23 standard, POSIX, and Linux. To build, you can simply copy invar.h and invar.c into your project and write a specification, or you can use the Makefile provided to test it should you clone the repo.
+`invar` targets C23 and Linux. To use it, we copy [include/invar.h](include/invar.h) and [src/invar.c](src/invar.c) into our project and compile them alongside our specification:
+
+```
+$ cc -std=gnu23 -o spec spec.c invar.c
+```
+
+The `-std=gnu23` flag requires GCC 14 or Clang 18, or later. On GCC 13, we can use `-std=gnu2x` instead.
+
+Should we clone the repository, the Makefile builds the examples and runs the tests:
+
+```
+$ make            # build the examples into bin/
+$ make run-bst    # build and run example/bst.c
+$ make test cli   # run the unit and command line tests
+$ make ci         # run the checks used in CI, under ASan and UBSan
+```
+
+On GCC 13, we append `CSTD=-std=gnu2x` to any of these.
 
 ## Usage
 
-Once we have written our specification and built it, we can invoke `invar` via the terminal:
+Running the executable verifies every property in the specification. We can also select properties by name or by glob pattern:
 
 ```
 $ ./spec
+$ ./spec commutativity
+$ ./spec 'vec_*'
 ```
 
-Once invoked, `invar` will verify each property according to the specification. The harness will return 0 if the specification was verified, 1 if there was a failure or a property that gave up, and 2 for usage errors from the command line. As of now, `invar` does support a handful of command line flags:
+| Option | Description |
+| --- | --- |
+| `-s`, `--seed <hex>[:<num>]` | set the seed, and optionally run only the given iteration |
+| `-t`, `--trials <num>` | set the number of trials |
+| `-r`, `--replays <num>` | set the number of determinism replays |
+| `-d`, `--dump` | print the shrunken choice sequence in base64 |
+| `-l`, `--load <base64>` | run a property on a dumped choice sequence |
+| `--no-fork` | do not run in a child process |
+| `-h`, `--help` | display the help message |
 
-```
-$ ./spec -h
-Usage: ./spec [OPTIONS]
-  -h | --help                 display this message
+Both `--dump` and `--load` require a single property name, and `--load` cannot be combined with `--seed`.
 
-  -s | --seed <num>           set seed for specification
-  -i | --iterations <num>     set iterations for specification
+The exit code is 0 if every property passed, 1 if any property did not, and 2 for command line errors. Each property is reported with one of the following:
 
-       --no-fork              do not run in a child process
-```
+| Status | Meaning |
+| --- | --- |
+| `OK` | the property held for every trial |
+| `FAIL` | the predicate returned false, crashed, or exited early |
+| `SKIP` | the harness gave up, since too many trials ran out of tape |
+| `ERR` | the child process exited abnormally after the predicate returned (e.g. a sanitizer found a leak) |
 
 ### Reproducing failures
 
-These flags allow us to reproduce failures reported by earlier runs using the seed in the header. Each property's seed is derived from the base seed using a hash of the property's name, so adding or removing properties does not affect the seed derivation.
+The `rerun` line of a failure gives us the command that reproduces it:
 
 ```
-$ ./spec
-Verifying 'hello_world' specification with seed 0xdeadbeefdeadbeef
-...
+$ ./spec vec_le_50 -s 0xe6c25224bf8ba440:0
+```
+
+This seed belongs to the property itself, and differs from the seed in the header. Each property's seed is derived from the header's seed and a hash of the property's name, so adding or removing properties does not affect the others. To repeat an entire run, we pass the seed in the header without a property name:
+
+```
 $ ./spec -s 0xdeadbeefdeadbeef
+```
+
+A seed only reproduces a failure while our generators remain the same. We can also save the shrunken choice sequence itself and load it later:
+
+```
+$ ./spec vec_le_50 -s 0xe6c25224bf8ba440:0 --dump
+AAAAAAAAAAAzAAAAAAAAAAAAAAAAAAAA
+$ ./spec vec_le_50 --load AAAAAAAAAAAzAAAAAAAAAAAAAAAAAAAA
 ```
 
 ## Writing properties
 
-`invar` provides a handful of amenities to aid in writing our predicates and generators. For instance, `invar_note` allows us to view our failing inputs:
+Predicates and generators draw their data from the following:
 
-```C
-INVAR_PROPERTY(note_test) {
-  int a = invar_draw_range(ctx, 1, 10);
+| Function | Draws |
+| --- | --- |
+| `invar_draw_u8`, `_u16`, `_u32`, `_u64` | an unsigned integer over the full range of the type |
+| `invar_draw_range(ctx, min, max)` | an integer in `[min, max]` |
+| `invar_draw_bool(ctx)` | a boolean |
+| `invar_draw_bernoulli(ctx, p)` | `true` with a probability of `p` percent |
 
-  invar_note(ctx, "a = %d", a);
+In order for the harness to shrink and reproduce our failures, we must take care that our predicates and generators adhere to the following:
 
-  return !a;
-}
-```
+- **They are deterministic.** All randomness must come from `ctx`. Before shrinking, the harness replays a failure to test this, and reports the property as flaky without shrinking it if the outcome changes.
+- **Zero is the simplest choice.** The shrinker lowers draws towards zero, and a tape that has run out returns only zeroes. A draw of zero should therefore terminate a structure (e.g. a list stops adding elements or a tree stops branching), otherwise a generator may never halt.
+- **Smaller draws yield simpler values.** The shrinker lowers a word with a binary search, which works best when a failure at some value implies a failure at every larger one. Note that `invar_draw_range` shrinks towards `min`, even when the range includes negative integers.
 
-Where `invar_note` only runs on a final printing run once we have located our shrunken inputs. This property would print the lowest failing value of a, which would be 1.
+Consequently, a counterexample is a *local* minimum: the shrinker could not simplify it any further, but a simpler one may exist.
 
-When a generator overruns the tape, the tape only returns zero. Consequently, it is crucial that we design our generators to treat zeroes as termination (e.g. a list stops adding elements or a tree stops branching). In the event that one is unsure whether a generator will halt or not, we can set the `.timeout` option on our properties to put a time limit (in seconds) for the trial (failing the property if it exceeds).
-
-We must take care in ensuring our predicates and generators adhere to this property of monotonicity in order to ensure the best possible performace from the shrinker.
+Notes are recorded only on the final replay of a counterexample, so `invar_note` may be called freely within a predicate.
 
 ## Configuration
 
-Each property also allows a certain amount of configuration:
+Each property can be configured in the property table. The same options can be set for an entire specification through its `.cfg` member:
 
 ```C
-prop.cfg = {
-  .seed       = SEED,  // we can pin the seed of a specific property
-  .iterations = NUM,   // we can also increase/decrease the number of trials
-  .replays    = NUM,   // we can scale/disable our shrinking and flakiness trials
-  .capacity   = NUM,   // we can scale the amount of words in our choice sequence
-  .inprocess  = BOOL,  // we can disable isolation entirely
-  .timeout    = NUM,   // we can set a timeout to kill trials that hang
-}
+struct invar_property props[] = {
+  INVAR_PROP(commutativity, .trials = 1000),
+  INVAR_PROP(vec_le_50, .timeout = 2),
+  {0},
+};
+
+struct invar_specification spec = {
+  .name  = "hello_world",
+  .props = props,
+  .cfg   = { .trials = 500 },
+};
 ```
 
-Of course, we must keep in mind that disabling process isolation will crash the harness in the event of a catastrophic failure within a predicate. The same goes for properties that use alarms if isolation is disabled.
+| Option | Default | Description |
+| --- | --- | --- |
+| `.seed` | random | pin the seed |
+| `.trials` | 100 | number of trials that must pass |
+| `.replays` | 10 | number of replays used to test determinism, where -1 disables both the test and shrinking |
+| `.capacity` | 8192 | maximum number of draws in a single trial |
+| `.inprocess` | `false` | run without forking a child process |
+| `.timeout` | none | seconds before a trial is killed and reported as a failure |
 
-Most configuration options inherit a default if they are set to zero, while replays can be outright disabled by setting `.replays` to -1. This is subject to change.
+An option that is left at zero is inherited: command line flags take precedence over the property, then the specification, then the defaults. The exception is a seed pinned on a property, which `-s` overrides only when we select that property by name.
+
+We must keep in mind that without process isolation, a crash or a timeout within a predicate takes down the entire harness.
 
 ## Limitations
 
-The facilities provided by the library are still rather basic. Ideally it would provide float and signed integer primitives, and improve various facets of the generation and shrinking experience (such as combinators and actual uniform draws). The harness is also nonportable outside of Linux/POSIX systems.
+- There are no float or signed integer primitives (aside from `invar_draw_range`), nor any generator combinators.
+- Bounded draws use a modulo, so they are not perfectly uniform.
+- The harness is not portable outside of Linux/POSIX systems.
 
 ## License
 
