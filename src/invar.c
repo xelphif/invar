@@ -8,6 +8,9 @@
  * the mixing function is reduced and stored in shared memory in order to
  * preserve a run in the event of a crash. This allows us to deterministically
  * reproduce any run from the seed and iteration of a trial.
+ *
+ * Copyright (c) 2026 Joshua Quiroz
+ * SPDX-License-Identifier: MIT
  */
 
 #include <errno.h>

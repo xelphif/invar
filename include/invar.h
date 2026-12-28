@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Joshua Quiroz
+ * SPDX-License-Identifier: MIT
+ */
+
 #ifndef INVAR_H
 #define INVAR_H
 
