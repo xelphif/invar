@@ -684,7 +684,7 @@ static bool delete(struct shrinker *s) {
   // We only advance i on unsuccessful cuts so that we do not skip words that
   // were slid into the ith index after a successful cut.
   for (size_t block = 8; block > 0; block--) {
-    for (size_t i = 0; i < best->len;) {
+    for (size_t i = 0; i + block <= best->len;) {
       tload(scratch, best->w, best->len);
       tcut(scratch, i, block);
       if (!consider(s)) i++;
@@ -701,7 +701,7 @@ static bool zero(struct shrinker *s) {
   bool         zeroed  = false;
 
   for (size_t block = 8; block > 0; block--) {
-    for (size_t i = 0; i < best->len; i++) {
+    for (size_t i = 0; i + block <= best->len; i++) {
       tload(scratch, best->w, best->len);
       tfill(scratch, i, 0, block);
       zeroed |= consider(s);
