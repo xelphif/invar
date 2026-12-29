@@ -658,11 +658,34 @@ struct trial {
   struct shared *shm;
   struct notes  *n;      // where to record notes, NULL to drop them
   int            trials; // how many trials have to pass
+  bool           quiet;  // whether to mute stderr, unless we record notes
 
   const struct invar_property *prop;
 };
 
 typedef enum verdict (*trial_fn)(struct trial *);
+
+/* Redirect stderr to /dev/null. Returns a copy to restore it from, or -1 if
+ * there is nothing to mute. */
+static int mute(void) {
+  int saved = dup(STDERR_FILENO);
+  if (saved == -1) return -1;
+
+  int null = open("/dev/null", O_WRONLY);
+  if (null == -1) die("failed to open /dev/null: %s", strerror(errno));
+
+  dup2(null, STDERR_FILENO);
+  close(null);
+
+  return saved;
+}
+
+static void unmute(int saved) {
+  if (saved == -1) return;
+
+  dup2(saved, STDERR_FILENO);
+  close(saved);
+}
 
 /* Isolate function in order to prevent predicates from crashing the runners. */
 static void isolate(trial_fn fn, struct trial *tr) {
@@ -678,6 +701,8 @@ static void isolate(trial_fn fn, struct trial *tr) {
   pid_t cpid = fork();
 
   if (cpid == 0) {
+    if (tr->quiet && !tr->n) mute();
+
     r->v = fn(tr);
     r->e = RETURNED;
     exit(EXIT_SUCCESS);
@@ -726,28 +751,6 @@ static struct result execute(trial_fn fn, struct trial *tr) {
   }
 
   return *r;
-}
-
-/* Redirect stderr to /dev/null. Returns a copy to restore it from, or -1 if
- * there is nothing to mute. */
-static int mute(void) {
-  int saved = dup(STDERR_FILENO);
-  if (saved == -1) return -1;
-
-  int null = open("/dev/null", O_WRONLY);
-  if (null == -1) die("failed to open /dev/null: %s", strerror(errno));
-
-  dup2(null, STDERR_FILENO);
-  close(null);
-
-  return saved;
-}
-
-static void unmute(int saved) {
-  if (saved == -1) return;
-
-  dup2(saved, STDERR_FILENO);
-  close(saved);
 }
 
 void invar_expect(struct invar_context *ctx, int sig) {
@@ -1341,6 +1344,9 @@ static enum verdict check(const struct options        *opts,
     t->len = t->off;
   } else
     base = runall(&tr);
+
+  // From here on we only repeat what was already reported once.
+  tr.quiet = true;
 
   bool flaky = false;
   if (base.v == FAIL) {

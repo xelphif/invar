@@ -818,6 +818,41 @@ UNIT_TEST(pick_element) {
   return true;
 }
 
+/* Notes are only given out for the final replay, which must not be muted. */
+INVAR_PROPERTY(complains) {
+  fputs("complaint\n", stderr);
+
+  return invar_draw_u8(ctx) < 5;
+}
+
+UNIT_TEST(replays_quiet) {
+  char out[REPORT_LEN], buf[4096] = "";
+
+  FILE *f = tmpfile();
+  if (!f) return false;
+
+  int saved = dup(STDERR_FILENO);
+  dup2(fileno(f), STDERR_FILENO);
+  enum verdict v = REPORT(out, complains);
+  unmute(saved);
+
+  rewind(f);
+  buf[fread(buf, 1, sizeof(buf) - 1, f)] = '\0';
+  fclose(f);
+
+  int count = 0;
+  for (const char *p = buf; (p = strstr(p, "complaint")); p++)
+    count++;
+
+  // once per trial of the first run, and once for the counterexample
+  UNIT_CHECK(v == FAIL);
+  const char *iter = strstr(out, "iteration ");
+  UNIT_CHECK(iter);
+  UNIT_CHECK(count == atoi(iter + strlen("iteration ")) + 2, "%d", count);
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -851,6 +886,7 @@ struct utest tests[] = {
     UNIT(more_grows),
     UNIT(more_limits),
     UNIT(pick_element),
+    UNIT(replays_quiet),
     {0},
 };
 
