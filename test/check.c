@@ -347,6 +347,41 @@ UNIT_TEST(expect_abort_unmute) {
   return true;
 }
 
+/*
+ * shrinking
+ */
+
+/* A list whose length is drawn before its elements. */
+static size_t genlist(struct invar_context *ctx, int out[50]) {
+  size_t n = invar_draw_range(ctx, 0, 50);
+
+  for (size_t i = 0; i < n; i++) {
+    out[i] = invar_draw_u8(ctx);
+    invar_note(ctx, "%d", out[i]);
+  }
+
+  return n;
+}
+
+INVAR_PROPERTY(list_small) {
+  int    v[50];
+  size_t n = genlist(ctx, v);
+
+  for (size_t i = 0; i < n; i++)
+    if (v[i] > 250) return false;
+
+  return true;
+}
+
+UNIT_TEST(shrink_length) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, list_small) == FAIL);
+  CHECK_SHOWS(out, "iteration 0\n     |  251\n     rerun");
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -364,6 +399,7 @@ struct utest tests[] = {
     UNIT(expect_abort_returned),
     UNIT(expect_abort_skip),
     UNIT(expect_abort_unmute),
+    UNIT(shrink_length),
     {0},
 };
 

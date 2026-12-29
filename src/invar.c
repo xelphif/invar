@@ -788,6 +788,22 @@ static bool consider(struct shrinker *s) {
   return true;
 }
 
+/* Attempt to delete `n` words at `i`. If that fails, we also lower the word in
+ * front of them by one. A generator that draws a length before its elements
+ * would otherwise ask for more elements than there are left. */
+static bool cut(struct shrinker *s, size_t i, size_t n) {
+  tcut(candidate(s), i, n);
+  if (consider(s)) return true;
+
+  if (i == 0 || s->best.w[i - 1] == 0) return false;
+
+  struct tape *c = candidate(s);
+  tcut(c, i, n);
+  c->w[i - 1]--;
+
+  return consider(s);
+}
+
 /* Attempt to delete chunks of [8, 7, ..., 1] word(s), keeping the
  * smallest failing tape at a local minimum. */
 static bool delete(struct shrinker *s) {
@@ -798,8 +814,7 @@ static bool delete(struct shrinker *s) {
   // were slid into the ith index after a successful cut.
   for (size_t block = 8; block > 0; block--) {
     for (size_t i = 0; i + block <= best->len;) {
-      tcut(candidate(s), i, block);
-      if (!consider(s)) i++;
+      if (!cut(s, i, block)) i++;
     }
   }
 
