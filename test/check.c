@@ -8,6 +8,9 @@
 #include <float.h>
 #include <sys/stat.h>
 
+// Shrink to the end no matter how slow the machine is. See patience.c instead.
+#define PATIENCE 3600
+
 #include "invar.c"
 #include "unit.h"
 

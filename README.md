@@ -210,6 +210,8 @@ In order for the harness to shrink and reproduce our failures, we must take care
 
 Consequently, a counterexample is a *local* minimum: the shrinker could not simplify it any further, but a simpler one may exist.
 
+Each failing candidate of a predicate that hangs takes the entire timeout. The harness therefore stops replaying a failure after 10 seconds, and stops shrinking it after another 10. If it did not finish, the report says so and holds the simplest counterexample found until then.
+
 Notes are recorded only on the final replay of a counterexample, so `invar_note` may be called freely within a predicate.
 
 ### Conveniences

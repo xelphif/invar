@@ -40,6 +40,11 @@
 
 #define NOTES_LEN 4096
 
+/* Seconds that we spend on replaying a failure, and then on shrinking it. */
+#ifndef PATIENCE
+#define PATIENCE 10
+#endif
+
 /* Candidates that the shrinker remembers. */
 #define SEEN_LEN 4096
 
@@ -88,6 +93,14 @@ static uint64_t hash(const char *str) {
   }
 
   return h;
+}
+
+/* Seconds on a clock that is not affected by changes to the time of day. */
+static double now(void) {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts)) die("failed to read clock");
+
+  return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
 /*
@@ -904,7 +917,9 @@ static bool isflaky(struct trial *tr, struct result base) {
   const struct invar_property *prop = tr->prop;
   struct tape                 *t    = &tr->shm->t;
 
-  for (int i = 0; i < prop->cfg.replays; i++) {
+  double deadline = now() + PATIENCE;
+
+  for (int i = 0; i < prop->cfg.replays && (i == 0 || now() < deadline); i++) {
     struct result r = execute(replay, tr);
 
     // A deterministic replay should have the same base output and the same
@@ -920,6 +935,7 @@ struct outcome {
   struct result r;
   bool          found; // whether the tape holds the trial to blame
   bool          flaky; // whether replaying it gave a different result
+  bool          rough; // whether we ran out of time to shrink it
 };
 
 /*
@@ -932,6 +948,9 @@ struct shrinker {
 
   struct tape best;
   struct tape scratch;
+
+  double deadline;
+  bool   stopped; // Whether a candidate was left out as time ran out.
 
   uint64_t seen[SEEN_LEN]; // Hashes of candidates that were evaluated.
 };
@@ -964,7 +983,9 @@ static bool consider(struct shrinker *s) {
   struct tape *best    = &s->best;
   struct tape *scratch = &s->scratch;
 
+  if (s->stopped) return false;
   if (tcmp(scratch, best) >= 0 || isseen(s, scratch)) return false;
+  if ((s->stopped = now() >= s->deadline)) return false;
 
   tload(t, scratch->w, scratch->len);
   if (!resulteq(s->base, execute(replay, s->tr))) return false;
@@ -1087,13 +1108,14 @@ static bool (*const passes[])(struct shrinker *) = {delete, zero, reduce, sort};
 
 #define PASSES (sizeof(passes) / sizeof(*passes))
 
-static void shrink(struct trial *tr, struct result base) {
+/* Shrink the failure on the tape. Returns false if we ran out of time. */
+static bool shrink(struct trial *tr, struct result base) {
   struct tape *t = &tr->shm->t;
   size_t       n = t->len;
 
   // The predicate fails without drawing anything, so there is nothing to
   // shrink.
-  if (n == 0) return;
+  if (n == 0) return true;
 
   uint64_t *w = alloc(sizeof(uint64_t) * n * 2);
 
@@ -1102,6 +1124,8 @@ static void shrink(struct trial *tr, struct result base) {
       .base    = base,
       .best    = tinit(n, w),
       .scratch = tinit(n, w + n),
+
+      .deadline = now() + PATIENCE,
   };
   tload(&s.best, t->w, t->len);
 
@@ -1111,6 +1135,8 @@ static void shrink(struct trial *tr, struct result base) {
 
   tload(t, s.best.w, s.best.len);
   free(w);
+
+  return !s.stopped;
 }
 
 /*
@@ -1260,6 +1286,10 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
 
   if (!o->found || o->flaky) return;
 
+  if (o->rough)
+    pdetail(pr, "shrink", "stopped after %d seconds, a simpler one may exist",
+            PATIENCE);
+
   pnotes(pr, n);
 
   if (pr->o->single) return;
@@ -1408,7 +1438,7 @@ static enum verdict check(const struct options        *opts,
     // If we don't have replays, we don't shrink since we cannot verify if the
     // predicate is flaky.
     if (!o.flaky) {
-      if (prop->cfg.replays > 0) shrink(&tr, o.r);
+      if (prop->cfg.replays > 0) o.rough = !shrink(&tr, o.r);
 
       exhibit(&tr);
     }
