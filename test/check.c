@@ -1239,6 +1239,97 @@ UNIT_TEST(validate_count) {
   return true;
 }
 
+/* No word can be lowered alone, as the sum over all of them must not change. */
+INVAR_PROPERTY(balanced) {
+  int v[6], sum = 0;
+
+  for (int i = 0; i < 6; i++) {
+    v[i] = invar_draw_range(ctx, 0, 3);
+    sum ^= v[i];
+    invar_note(ctx, "%d", v[i]);
+  }
+
+  return sum != 0 || invar_draw_u8(ctx) < 9;
+}
+
+UNIT_TEST(shrink_zeroes) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, balanced) == FAIL);
+  CHECK_SHOWS(out, "     |  0\n     |  0\n     |  0\n"
+                   "     |  0\n     |  0\n     |  0\n");
+
+  return true;
+}
+
+/* The reported iteration has to cause the error by itself. */
+UNIT_TEST(err_iteration) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, leaks_seldom, .trials = 5000) == ERR);
+
+  const char *iter = strstr(out, "iteration ");
+  UNIT_CHECK(iter);
+
+  struct options        o    = {.once = true,
+                                .first = strtoull(iter + strlen("iteration "), NULL, 10)};
+  struct invar_property prop = INVAR_PROP(leaks_seldom, .trials = 5000);
+
+  UNIT_CHECK(report(out, prop, o) == ERR);
+  CHECK_SHOWS(out, "     |  200, 3\n");
+
+  return true;
+}
+
+/* Notes stay within their buffer, no matter how much of it is in use. */
+UNIT_TEST(notes_bounds) {
+  struct {
+    struct notes n;
+    char         guard[2 * NOTES_LEN];
+  } s;
+  struct invar_context c = {.n = &s.n};
+
+  memset(&s, 'x', sizeof(s));
+  nclear(&s.n);
+
+  invar_note(&c, "%*s", NOTES_LEN / 2, "");
+  invar_note(&c, "%*s", NOTES_LEN, "");
+
+  UNIT_CHECK(s.n.truncated);
+  UNIT_CHECK(s.n.len == NOTES_LEN / 2 + 1);
+  for (size_t i = 0; i < sizeof(s.guard); i++)
+    UNIT_CHECK(s.guard[i] == 'x');
+
+  return true;
+}
+
+/* No alarm is left behind to interrupt whatever comes after a trial. */
+UNIT_TEST(alarm_cleared) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, draws, .timeout = 100, .inprocess = true) == OK);
+  UNIT_CHECK(alarm(0) == 0);
+
+  return true;
+}
+
+/* A word of zero is the integer in range that is closest to zero. */
+UNIT_TEST(range_origin) {
+  uint64_t             w[1], zero = 0;
+  struct tape          t = tinit(1, w);
+  struct invar_context c = {.t = &t};
+
+  for (int64_t min = -3; min <= 3; min++)
+    for (int64_t max = min; max <= 3; max++) {
+      int64_t origin = min > 0 ? min : max < 0 ? max : 0;
+
+      tload(&t, &zero, 1);
+      UNIT_CHECK(invar_draw_range(&c, min, max) == origin);
+    }
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -1290,6 +1381,11 @@ struct utest tests[] = {
     UNIT(err_seldom),
     UNIT(parse_options),
     UNIT(validate_count),
+    UNIT(shrink_zeroes),
+    UNIT(err_iteration),
+    UNIT(notes_bounds),
+    UNIT(alarm_cleared),
+    UNIT(range_origin),
     {0},
 };
 
