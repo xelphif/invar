@@ -995,16 +995,35 @@ UNIT_TEST(notes_limit) {
   struct invar_context c = {.n = &n};
 
   nclear(&n);
-  invar_note(&c, "%*s", NOTES_LEN - 2, "");
+  invar_note(&c, "%*s", NOTES_LEN - 1, "");
   UNIT_CHECK(!n.truncated);
-  UNIT_CHECK(n.len == NOTES_LEN - 1);
-  UNIT_CHECK(n.buf[n.len] == '\0');
+  UNIT_CHECK(n.len == NOTES_LEN);
+  UNIT_CHECK(n.buf[n.len - 1] == '\n');
 
   nclear(&n);
-  invar_note(&c, "%*s", NOTES_LEN - 1, "");
+  invar_note(&c, "%*s", NOTES_LEN, "");
   UNIT_CHECK(n.truncated);
   UNIT_CHECK(n.len == 0);
-  UNIT_CHECK(n.buf[0] == '\0');
+
+  return true;
+}
+
+INVAR_PROPERTY(notes_char) {
+  invar_note(ctx, "c = '%c'", invar_draw_u8(ctx));
+  invar_note(ctx, "after");
+
+  return false;
+}
+
+/* A character often shrinks to NUL, which must not end the report. */
+UNIT_TEST(notes_nul) {
+  char       out[REPORT_LEN];
+  const char want[] = "     |  c = '\0'\n     |  after\n     rerun";
+
+  UNIT_CHECK(REPORT(out, notes_char) == FAIL);
+
+  const char *notes = strstr(out, "     |  c");
+  UNIT_CHECK(notes && !memcmp(notes, want, sizeof(want) - 1));
 
   return true;
 }
@@ -1370,6 +1389,7 @@ struct utest tests[] = {
     UNIT(expect_cleanup),
     UNIT(notes_truncated),
     UNIT(notes_limit),
+    UNIT(notes_nul),
     UNIT(check_load_exhausted),
     UNIT(config_precedence),
     UNIT(misuse_aborts),

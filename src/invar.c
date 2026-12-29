@@ -368,9 +368,9 @@ static void unwind(struct scope s) {
   }
 }
 
-/* Holds buffer for `invar_note` calls. buf[len] = '\0', and the buffer only
- * holds full lines (terminated with newline). Truncated means at least one line
- * was dropped due to overflow. */
+/* Holds buffer for `invar_note` calls. The first len bytes are full lines, each
+ * terminated with a newline. They are not a string, since a note may hold any
+ * byte. Truncated means at least one line was dropped due to overflow. */
 struct notes {
   size_t len;
   bool   truncated;
@@ -379,7 +379,6 @@ struct notes {
 
 static void nclear(struct notes *n) {
   n->len       = 0;
-  n->buf[0]    = '\0';
   n->truncated = false;
 }
 
@@ -569,19 +568,16 @@ void invar_note(struct invar_context *ctx, const char *fmt, ...) {
 
   if (bytes < 0) die("error printing to notes buffer");
 
-  // If we overflow the buffer, we try to only keep complete lines so we set the
-  // terminator back to its original position and set the truncated flag.
-  if (notes->len + bytes + 2 > NOTES_LEN) {
-    notes->buf[notes->len] = '\0';
-    notes->truncated       = true;
+  // We only keep complete lines. What does not fit stays behind the first len
+  // bytes, where it is ignored.
+  if (notes->len + bytes >= NOTES_LEN) {
+    notes->truncated = true;
     return;
   }
 
-  // vsnprintf will append its own NUL terminator, so we must append a new line
-  // and then a null terminator.
-  notes->len += bytes;
-  notes->buf[notes->len++] = '\n';
-  notes->buf[notes->len]   = '\0';
+  // The new line takes the place of the terminator from vsnprintf.
+  notes->buf[notes->len + bytes] = '\n';
+  notes->len += bytes + 1;
 }
 
 /*
@@ -1221,15 +1217,14 @@ static void phead(const struct printer *pr, const char *name, uint64_t seed) {
   fprintf(pr->stream, ")\n");
 }
 
+/* Print the notes line by line. They may hold any byte, including NUL. */
 static void pnotes(const struct printer *pr, const struct notes *n) {
+  const char *end = n->buf + n->len;
 
-  // Only the first len bytes hold complete lines. A predicate that crashes
-  // while formatting a note leaves part of it behind them.
-  const char *p = n->buf, *end = n->buf + n->len;
-  while (p < end) {
-    const char *q = strchr(p, '\n');
-    fprintf(pr->stream, "%*s|  %.*s", INDENT + 1, "", (int)(q - p) + 1, p);
-    p = q + 1;
+  for (const char *p = n->buf, *q; p < end; p = q) {
+    q = (const char *)memchr(p, '\n', end - p) + 1;
+    fprintf(pr->stream, "%*s|  ", INDENT + 1, "");
+    fwrite(p, 1, q - p, pr->stream);
   }
 
   if (n->truncated) fprintf(pr->stream, "%*s|  ...\n", INDENT + 1, "");
