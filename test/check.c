@@ -407,6 +407,25 @@ UNIT_TEST(shrink_duplicates) {
   return true;
 }
 
+INVAR_PROPERTY(list_palindrome) {
+  int    v[50];
+  size_t n = genlist(ctx, v);
+
+  for (size_t i = 0; i < n; i++)
+    if (v[i] != v[n - 1 - i]) return false;
+
+  return true;
+}
+
+UNIT_TEST(shrink_order) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, list_palindrome) == FAIL);
+  CHECK_SHOWS(out, "     |  0\n     |  1\n     rerun");
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -426,6 +445,7 @@ struct utest tests[] = {
     UNIT(expect_abort_unmute),
     UNIT(shrink_length),
     UNIT(shrink_duplicates),
+    UNIT(shrink_order),
     {0},
 };
 

@@ -876,7 +876,27 @@ static bool reduce(struct shrinker *s) {
   return reduced;
 }
 
-static bool (*passes[])(struct shrinker *) = {delete, zero, reduce, NULL};
+/* Attempt to sort neighboring words. A list may flip a coin for each element,
+ * so we also try words that are up to four apart. */
+static bool sort(struct shrinker *s) {
+  const struct tape *best   = &s->best;
+  bool               sorted = false;
+
+  for (size_t gap = 1; gap <= 4; gap++) {
+    for (size_t i = 0; i + gap < best->len; i++) {
+      if (best->w[i] <= best->w[i + gap]) continue;
+
+      struct tape *c = candidate(s);
+      c->w[i]        = best->w[i + gap];
+      c->w[i + gap]  = best->w[i];
+      sorted |= consider(s);
+    }
+  }
+
+  return sorted;
+}
+
+static bool (*passes[])(struct shrinker *) = {delete, zero, reduce, sort, NULL};
 
 static void shrink(struct trial *tr, struct result base) {
   struct tape *t = &tr->shm->t;
