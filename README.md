@@ -134,7 +134,7 @@ $ ./spec 'vec_*'
 | `--no-fork` | do not run in a child process |
 | `-h`, `--help` | display the help message |
 
-Both `--dump` and `--load` require a single property name, and `--load` cannot be combined with `--seed`.
+Both `--dump` and `--load` require a single property name, and `--load` cannot be combined with `--seed`. If there is no tape to dump, the report on stderr explains why.
 
 The exit code is 0 if every property passed, 1 if any property did not, and 2 for command line errors. Each property is reported with one of the following:
 
@@ -176,7 +176,7 @@ Predicates and generators draw their data from the following:
 | `invar_draw_u8`, `_u16`, `_u32`, `_u64` | an unsigned integer over the full range of the type |
 | `invar_draw_range(ctx, min, max)` | an integer in `[min, max]` |
 | `invar_draw_bool(ctx)` | a boolean |
-| `invar_draw_bernoulli(ctx, p)` | `true` with a probability of `p` percent |
+| `invar_draw_bernoulli(ctx, p)` | `true` with a probability of `p` percent, where 0 and 100 are certain |
 
 In order for the harness to shrink and reproduce our failures, we must take care that our predicates and generators adhere to the following:
 
@@ -213,11 +213,11 @@ struct invar_specification spec = {
 | `.replays` | 10 | number of replays used to test determinism, where -1 disables both the test and shrinking |
 | `.capacity` | 8192 | maximum number of draws in a single trial |
 | `.inprocess` | `false` | run without forking a child process |
-| `.timeout` | none | seconds before a trial is killed and reported as a failure |
+| `.timeout` | none | seconds before a trial, deferred functions included, is killed and reported as a failure |
 
 An option that is left at zero is inherited: command line flags take precedence over the property, then the specification, then the defaults. The exception is a seed pinned on a property, which `-s` overrides only when we select that property by name.
 
-We must keep in mind that without process isolation, a crash or a timeout within a predicate takes down the entire harness.
+We must keep in mind that without process isolation, a crash or a timeout within a predicate takes down the entire harness. A predicate that calls `exit` ends it as well, and `exit(0)` looks as if every property passed.
 
 ## Limitations
 
