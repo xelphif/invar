@@ -83,6 +83,8 @@ shows "flaky" echo "$all"
 
 expect 0 "$B/bst" -s 0x10:3
 expect 1 "$B/failures" -s 0x1:5
+expect 1 "$B/failures" must_give_up
+shows "2 passed, 1 failed, 1 skipped (4 properties)" "$B/failures" must_pass must_defer must_abort 'must_give*'
 expect 0 "$B/bst" insert_find -s 0x10:2147483647
 expect 0 "$B/bst" insert_find -s 0x10:18446744073709551615
 expect 0 "$B/failures" -s 0xdeadbeef:1 cut_list
@@ -120,6 +122,8 @@ expect 2 "$B/bst" insert_find -s 0x10:-1
 expect 2 "$B/failures" cut_list -s 0x1:abc
 expect 2 "$B/bst" -t 0
 expect 2 "$B/bst" -t 300abc
+expect 2 "$B/bst" -t 99999999999
+expect 2 "$B/bst" -t 99999999999999999999999
 expect 2 "$B/bst" -r 0
 expect 2 "$B/bst" -r abc
 expect 0 "$B/bst" -r 3 insert_find

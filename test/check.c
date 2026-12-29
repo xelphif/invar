@@ -1120,6 +1120,125 @@ UNIT_TEST(base64_round_trip) {
   return true;
 }
 
+/* Every trial runs exactly once, and discarded ones do not count. */
+INVAR_PROPERTY(skips_half) {
+  if (invar_draw_bool(ctx))
+    for (int i = 0; i < 8; i++)
+      invar_draw_u8(ctx);
+
+  return true;
+}
+
+UNIT_TEST(run_counts) {
+  struct options        o    = {0};
+  struct invar_property prop = INVAR_PROP(skips_half, .capacity = 4);
+  prop.cfg                   = resolve(&prop, (struct invar_config){0}, &o, 1);
+
+  struct shared *shm = shminit(prop.cfg.capacity);
+  struct trial   tr  = {.prop = &prop, .shm = shm, .trials = 100};
+
+  UNIT_CHECK(complete(run, &tr).v == OK);
+  UNIT_CHECK(shm->p.passed == 100);
+  UNIT_CHECK(shm->p.skipped > 50 && shm->p.skipped < 200);
+  UNIT_CHECK(shm->p.iter == (uint64_t)(100 + shm->p.skipped));
+
+  shmfree(shm, prop.cfg.capacity);
+
+  return true;
+}
+
+UNIT_TEST(bernoulli_probability) {
+  uint64_t             w[1];
+  struct tape          t = tinit(1, w);
+  struct invar_context c = {.t = &t};
+
+  for (int p = 0; p <= 100; p += 25) {
+    int heads = 0;
+
+    for (int i = 0; i < 100000; i++) {
+      tseed(&t, i);
+      heads += invar_draw_bernoulli(&c, p);
+    }
+
+    UNIT_CHECK(abs(heads - p * 1000) < 500, "%d%%: %d", p, heads);
+  }
+
+  return true;
+}
+
+/* A signal that a discarded trial expected does not carry over to the next. */
+INVAR_PROPERTY(expects_then_skips) {
+  if (invar_draw_bool(ctx)) {
+    invar_expect(ctx, SIGABRT);
+    for (int i = 0; i < 8; i++)
+      invar_draw_u8(ctx);
+    return true;
+  }
+
+  if (invar_draw_u8(ctx) > 250) abort();
+
+  return true;
+}
+
+UNIT_TEST(expect_carry) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, expects_then_skips, .capacity = 4) == FAIL);
+  CHECK_SHOWS(out, "signal!: Aborted");
+  CHECK_HIDES(out, "expected!");
+
+  return true;
+}
+
+/* Few enough trials leak that only a proper search can find one of them. */
+INVAR_PROPERTY(leaks_seldom) {
+  int a = invar_draw_u8(ctx), b = invar_draw_range(ctx, 0, 3);
+  invar_note(ctx, "%d, %d", a, b);
+
+  if (a == 200 && b == 3) leak();
+
+  return true;
+}
+
+UNIT_TEST(err_seldom) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, leaks_seldom, .trials = 5000) == ERR);
+  CHECK_SHOWS(out, "     |  200, 3\n     rerun");
+
+  return true;
+}
+
+UNIT_TEST(parse_options) {
+  char *argv[] = {"spec", "-t",  "12",   "--replays", "3",
+                  "-s",   "a:7", "name", NULL};
+
+  optind           = 0; // starts over in glibc
+  struct options o = parse(8, argv);
+
+  UNIT_CHECK(o.env.trials == 12);
+  UNIT_CHECK(o.env.replays == 3);
+  UNIT_CHECK(o.env.seed == 10);
+  UNIT_CHECK(o.once && o.first == 7);
+  UNIT_CHECK(o.single && !o.dump && !o.w);
+  UNIT_CHECK(!strcmp(o.patterns[0], "name") && !o.patterns[1]);
+
+  return true;
+}
+
+UNIT_TEST(validate_count) {
+  const struct invar_property one[] = {INVAR_PROP(small), {0}};
+  const struct invar_property two[] = {
+      INVAR_PROP(small), INVAR_PROP(draws), {0}};
+
+  UNIT_CHECK(
+      validate(&(struct invar_specification){.name = "a", .props = one}) == 1);
+  UNIT_CHECK(
+      validate(&(struct invar_specification){.name = "a", .props = two}) == 2);
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -1165,6 +1284,12 @@ struct utest tests[] = {
     UNIT(misuse_aborts),
     UNIT(draw_types),
     UNIT(base64_round_trip),
+    UNIT(run_counts),
+    UNIT(bernoulli_probability),
+    UNIT(expect_carry),
+    UNIT(err_seldom),
+    UNIT(parse_options),
+    UNIT(validate_count),
     {0},
 };
 
