@@ -70,15 +70,15 @@ static void *alloc(size_t size) {
 /* FNV-1a hashing algorithm. Further reading:
  * https://en.wikipedia.org/wiki/Fowler-Noll-Vo_hash_function */
 static uint64_t hash(const char *str) {
-  uint64_t hash  = 0xcbf29ce484222325; // FNV offset basis
+  uint64_t h     = 0xcbf29ce484222325; // FNV offset basis
   uint64_t prime = 0x100000001b3;      // FNV prime
 
   for (const unsigned char *c = (const unsigned char *)str; *c != '\0'; c++) {
-    hash ^= *c;
-    hash *= prime;
+    h ^= *c;
+    h *= prime;
   }
 
-  return hash;
+  return h;
 }
 
 /*
@@ -188,6 +188,7 @@ static bool b64dec(const char *in, size_t n, uint64_t w[], size_t *len) {
 /*
  * choice sequence
  */
+
 struct tape {
   /* The following must hold:
    *    During generation => off == len <= cap
@@ -227,6 +228,7 @@ static void tseed(struct tape *t, uint64_t seed) {
   t->seed    = seed;
 }
 
+/* Replace contents with `len` words from `w`, ready to be replayed. */
 static void tload(struct tape *t, const uint64_t w[], size_t len) {
   if (t->cap < len) die("attempting to load a tape larger than capacity");
 
@@ -289,9 +291,11 @@ static uint64_t tchoose(struct tape *t, uint64_t w, uint64_t n) {
     return 0;
   }
 
-  // During generation, len == off, so we increment
-  // both together.
-  return t->w[t->len++, t->off++] = w;
+  // During generation off == len, so both advance together.
+  t->w[t->len++] = w;
+  t->off         = t->len;
+
+  return w;
 }
 
 /*
@@ -357,6 +361,8 @@ void invar_defer(struct invar_context *ctx, void (*fn)(void *), void *ptr) {
 /*
  * predicate api
  */
+
+/* Reduce a raw word to [0, n]. */
 static uint64_t bound(uint64_t raw, uint64_t n) {
   return n == UINT64_MAX ? raw : raw % (n + 1);
 }
