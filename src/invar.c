@@ -1169,52 +1169,84 @@ struct printer {
   const struct options *o;
 };
 
-static const char *result_str[] = {
-    [FAIL] = "FAIL",
-    [OK]   = "OK",
-    [SKIP] = "SKIP",
-    [ERR]  = "ERR",
-};
+/* Whatever belongs to a property lines up with its name. */
+#define MARGIN "     "
 
-#define INDENT 4
-
-[[gnu::format(printf, 4, 5)]]
-static void pfield(const struct printer *pr, char *mark, const char *label,
-                   const char *fmt, ...) {
-  fprintf(pr->stream, "%*s%s%s: ", INDENT + 1, "", label, mark);
-
-  va_list args;
-  va_start(args, fmt);
-  vfprintf(pr->stream, fmt, args);
-  va_end(args);
-
-  fputc('\n', pr->stream);
-}
-
-#define pdetail(printer, label, fmt, ...) \
-  pfield(printer, "", label, fmt __VA_OPT__(, ) __VA_ARGS__)
-
-#define palert(printer, label, fmt, ...) \
-  pfield(printer, "!", label, fmt __VA_OPT__(, ) __VA_ARGS__)
-
+/* Print what we are about to verify. */
 static void phead(const struct printer *pr, const char *name, uint64_t seed) {
-  char **patterns = pr->o->patterns;
-
   if (pr->o->single) return;
 
   fprintf(pr->stream, "Verifying '%s' (seed: 0x%016" PRIx64, name, seed);
 
-  if (patterns) {
-    fprintf(pr->stream, ", patterns: ");
+  const char *sep = ", patterns: ";
+  for (char **p = pr->o->patterns; p && *p; p++, sep = ", ")
+    fprintf(pr->stream, "%s%s", sep, *p);
 
-    const char *sep = "";
-    for (char **pattern = patterns; *pattern; pattern++) {
-      fprintf(pr->stream, "%s%s", sep, *pattern);
-      sep = ", ";
-    }
-  }
+  fputs(")\n", pr->stream);
+}
 
-  fprintf(pr->stream, ")\n");
+/* Print the verdict of a property. */
+static void pstatus(const struct printer *pr, enum verdict v,
+                    const char *name) {
+  const char *const label[] = {
+      [FAIL] = "FAIL",
+      [OK]   = "OK",
+      [SKIP] = "SKIP",
+      [ERR]  = "ERR",
+  };
+
+  fprintf(pr->stream, "%-4s %s\n", label[v], name);
+}
+
+/* Print a detail of a property. */
+[[gnu::format(printf, 3, 4)]]
+static void pfield(const struct printer *pr, const char *label, const char *fmt,
+                   ...) {
+  va_list args;
+  va_start(args, fmt);
+
+  fprintf(pr->stream, MARGIN "%s: ", label);
+  vfprintf(pr->stream, fmt, args);
+  fputc('\n', pr->stream);
+
+  va_end(args);
+}
+
+/* Print where the trials came from, and how many we had to give up on. */
+static void porigin(const struct printer *pr, const struct invar_property *prop,
+                    const struct outcome *o, const struct shared *shm) {
+  bool skipped = o->r.v == SKIP;
+
+  if (pr->o->w && skipped)
+    pfield(pr, "tape", "loaded, exhausted at word %zu", shm->t.len);
+  else if (pr->o->w)
+    pfield(pr, "tape", "loaded");
+  else if (o->found)
+    pfield(pr, "seed", "0x%016" PRIx64 ", iteration %" PRIu64, prop->cfg.seed,
+           shm->p.iter);
+  else
+    pfield(pr, "seed", "0x%016" PRIx64, prop->cfg.seed);
+
+  if (!pr->o->w && skipped) pfield(pr, "discards", "%d", shm->p.skipped);
+}
+
+/* Print what went wrong, unless the predicate just returned false. */
+static void pcause(const struct printer *pr, const struct outcome *o) {
+  const struct result *r = &o->r;
+
+  if (o->flaky) pfield(pr, "flaky", "replays did not reproduce");
+
+  if (r->v == FAIL && r->expects)
+    pfield(pr, "expected", "%s%s", strsignal(r->expects),
+           r->missed ? ", but the predicate returned" : "");
+
+  if (r->e == SIGNALED)
+    pfield(pr, "signal", "%s", strsignal(r->code));
+  else if (r->e == EXITED)
+    pfield(pr, "exited", "early with code %d", r->code);
+  else if (r->v == ERR)
+    pfield(pr, "error",
+           "child exited abnormally after the predicate returned; see stderr");
 }
 
 /* Print the notes line by line. They may hold any byte, including NUL. */
@@ -1223,19 +1255,46 @@ static void pnotes(const struct printer *pr, const struct notes *n) {
 
   for (const char *p = n->buf, *q; p < end; p = q) {
     q = (const char *)memchr(p, '\n', end - p) + 1;
-    fprintf(pr->stream, "%*s|  ", INDENT + 1, "");
+    fputs(MARGIN "|  ", pr->stream);
     fwrite(p, 1, q - p, pr->stream);
   }
 
-  if (n->truncated) fprintf(pr->stream, "%*s|  ...\n", INDENT + 1, "");
+  if (n->truncated) fputs(MARGIN "|  ...\n", pr->stream);
 }
 
-static void pstatus(const struct printer *pr, enum verdict v,
-                    const char *name) {
-  const char *str = result_str[v];
-  fprintf(pr->stream, "%-*s %s\n", INDENT, str, name);
+/* Print the outcome of a property, and its counterexample if there is one. */
+static void pprop(const struct printer *pr, const struct invar_property *prop,
+                  const struct outcome *o, const struct shared *shm) {
+  pstatus(pr, o->r.v, prop->name);
+
+  if (o->r.v == OK) return;
+
+  porigin(pr, prop, o, shm);
+  pcause(pr, o);
+
+  if (!o->found || o->flaky) return;
+
+  if (o->rough)
+    pfield(pr, "shrink", "stopped after %d seconds, a simpler one may exist",
+           PATIENCE);
+
+  pnotes(pr, &shm->n);
+
+  // The size of a structure depends on the number of trials.
+  if (!pr->o->single)
+    pfield(pr, "rerun", "%s %s -s 0x%016" PRIx64 ":%" PRIu64 " -t %d", pr->cmd,
+           prop->name, prop->cfg.seed, shm->p.iter, prop->cfg.trials);
 }
 
+/* Print how many properties ended with each verdict. */
+static void psum(const struct printer *pr, const int tally[ERR + 1]) {
+  if (pr->o->single) return;
+
+  fprintf(pr->stream, "\n%d passed, %d failed, %d skipped, %d errored\n",
+          tally[OK], tally[FAIL], tally[SKIP], tally[ERR]);
+}
+
+/* Print a tape by itself, so that it can be loaded again. */
 static void pdump(const struct tape *t) {
   char *str = alloc(b64size(t->len) + 1);
 
@@ -1243,82 +1302,6 @@ static void pdump(const struct tape *t) {
   puts(str);
 
   free(str);
-}
-
-static void pprop(const struct printer *pr, const struct invar_property *prop,
-                  const struct outcome *o, const struct shared *shm) {
-  const struct result   *r = &o->r;
-  const struct notes    *n = &shm->n;
-  const struct tape     *t = &shm->t;
-  const struct progress *p = &shm->p;
-
-  pstatus(pr, r->v, prop->name);
-
-  if (r->v == OK) return;
-
-  if (pr->o->w) {
-    if (r->v == SKIP)
-      pdetail(pr, "tape", "loaded, exhausted at word %zu", t->len);
-    else
-      pdetail(pr, "tape", "loaded");
-  } else {
-    if (o->found)
-      pdetail(pr, "seed", "0x%016" PRIx64 ", iteration %" PRIu64,
-              prop->cfg.seed, p->iter);
-    else {
-      pdetail(pr, "seed", "0x%016" PRIx64, prop->cfg.seed);
-
-      if (r->v == SKIP) pdetail(pr, "discards", "%d", p->skipped);
-    }
-  }
-
-  if (o->flaky) palert(pr, "flaky", "replays did not reproduce");
-
-  if (r->v == FAIL && r->expects)
-    palert(pr, "expected", "%s%s", strsignal(r->expects),
-           r->missed ? ", but the predicate returned" : "");
-
-  if (r->e == SIGNALED)
-    palert(pr, "signal", "%s", strsignal(r->code));
-  else if (r->e == EXITED)
-    palert(pr, "exited", "predicate exited early with code %d", r->code);
-  else if (r->v == ERR)
-    palert(pr, "err",
-           "child exited abnormally after the predicate returned; see stderr");
-
-  if (!o->found || o->flaky) return;
-
-  if (o->rough)
-    pdetail(pr, "shrink", "stopped after %d seconds, a simpler one may exist",
-            PATIENCE);
-
-  pnotes(pr, n);
-
-  if (pr->o->single) return;
-
-  // The size of a structure depends on the number of trials.
-  char trials[32] = "";
-  if (pr->o->env.trials)
-    snprintf(trials, sizeof(trials), " -t %d", pr->o->env.trials);
-
-  pdetail(pr, "rerun", "%s %s -s 0x%016" PRIx64 ":%" PRIu64 "%s", pr->cmd,
-          prop->name, prop->cfg.seed, p->iter, trials);
-}
-
-static void psum(const struct printer *pr, int tally[ERR + 1]) {
-  if (pr->o->single) return;
-
-  int passed  = tally[OK];
-  int failed  = tally[FAIL];
-  int skipped = tally[SKIP];
-  int errors  = tally[ERR];
-
-  fprintf(pr->stream, "\n%d passed, %d failed, %d skipped", passed, failed,
-          skipped);
-
-  if (errors) fprintf(pr->stream, ", %d errored", errors);
-
-  fprintf(pr->stream, " (%d properties)\n", passed + failed + skipped + errors);
 }
 
 /*

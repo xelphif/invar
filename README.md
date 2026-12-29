@@ -84,9 +84,9 @@ OK   commutativity
 FAIL vec_le_50
      seed: 0xe6c25224bf8ba440, iteration 0
      |  v = [0, 51, 0]
-     rerun: ./spec vec_le_50 -s 0xe6c25224bf8ba440:0
+     rerun: ./spec vec_le_50 -s 0xe6c25224bf8ba440:0 -t 50
 
-1 passed, 1 failed, 0 skipped (2 properties)
+1 passed, 1 failed, 0 skipped, 0 errored
 ```
 
 The harness found a failing vector and shrank it until two elements were zero and the third was 51, the smallest value that violates our property.
@@ -152,7 +152,7 @@ A leak is only noticed when a child process exits, after many trials. The harnes
 The `rerun` line of a failure gives us the command that reproduces it:
 
 ```
-$ ./spec vec_le_50 -s 0xe6c25224bf8ba440:0
+$ ./spec vec_le_50 -s 0xe6c25224bf8ba440:0 -t 50
 ```
 
 This seed belongs to the property itself, and differs from the seed in the header. Each property's seed is derived from the header's seed and a hash of the property's name, so adding or removing properties does not affect the others. To repeat an entire run, we pass the seed in the header without a property name:
@@ -161,7 +161,7 @@ This seed belongs to the property itself, and differs from the seed in the heade
 $ ./spec -s 0xdeadbeefdeadbeef
 ```
 
-An iteration on its own runs a single trial, but structures are as large as they would be in a full run. The `rerun` line therefore includes `-t` if we passed it.
+An iteration on its own runs a single trial, but structures are as large as they would be in a full run. The `rerun` line therefore includes the number of trials.
 
 A seed only reproduces a failure while our generators and the number of trials remain the same. We can also save the shrunken choice sequence itself and load it later:
 

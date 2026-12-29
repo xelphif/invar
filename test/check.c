@@ -87,7 +87,7 @@ UNIT_TEST(check_signal) {
   char out[REPORT_LEN];
 
   UNIT_CHECK(REPORT(out, aborts) == FAIL);
-  CHECK_SHOWS(out, "signal!: Aborted");
+  CHECK_SHOWS(out, "signal: Aborted");
 
   return true;
 }
@@ -165,7 +165,7 @@ UNIT_TEST(check_timeout) {
   char out[REPORT_LEN];
 
   UNIT_CHECK(REPORT(out, hangs_after, .timeout = 1, .replays = -1) == FAIL);
-  CHECK_SHOWS(out, "signal!: Alarm clock");
+  CHECK_SHOWS(out, "signal: Alarm clock");
 
   return true;
 }
@@ -212,7 +212,7 @@ UNIT_TEST(check_ignored_signals) {
   signal(SIGALRM, SIG_IGN);
 
   UNIT_CHECK(REPORT(out, hangs, .timeout = 1, .replays = -1) == FAIL);
-  CHECK_SHOWS(out, "signal!: Alarm clock");
+  CHECK_SHOWS(out, "signal: Alarm clock");
 
   return true;
 }
@@ -295,10 +295,10 @@ UNIT_TEST(expect) {
   UNIT_CHECK(REPORT(out, expected, .capacity = 1) == OK);
 
   UNIT_CHECK(REPORT(out, expected_late) == FAIL);
-  CHECK_SHOWS(out, "signal!: Aborted");
+  CHECK_SHOWS(out, "signal: Aborted");
 
   UNIT_CHECK(REPORT(out, expected_other) == FAIL);
-  CHECK_SHOWS(out, "expected!: Aborted\n     signal!: Terminated");
+  CHECK_SHOWS(out, "expected: Aborted\n     signal: Terminated");
 
   return true;
 }
@@ -307,7 +307,7 @@ UNIT_TEST(expect_returned) {
   char out[REPORT_LEN];
 
   UNIT_CHECK(REPORT(out, expected_mostly, .trials = 5000) == FAIL);
-  CHECK_SHOWS(out, "expected!: Aborted, but the predicate returned");
+  CHECK_SHOWS(out, "expected: Aborted, but the predicate returned");
   CHECK_SHOWS(out, "a = 200\n");
 
   return true;
@@ -493,7 +493,7 @@ UNIT_TEST(expect_signal) {
 
   // refused before it is expected, so it fails right away
   UNIT_CHECK(REPORT(out, expected_alarm) == FAIL);
-  CHECK_SHOWS(out, "signal!: Aborted");
+  CHECK_SHOWS(out, "signal: Aborted");
   CHECK_HIDES(out, "expected!");
 
   return true;
@@ -957,8 +957,8 @@ UNIT_TEST(expect_cleanup) {
   char out[REPORT_LEN];
 
   UNIT_CHECK(REPORT(out, expected_too_late) == FAIL);
-  CHECK_SHOWS(out, "expected!: Aborted, but the predicate returned\n"
-                   "     signal!: Aborted");
+  CHECK_SHOWS(out, "expected: Aborted, but the predicate returned\n"
+                   "     signal: Aborted");
 
   return true;
 }
@@ -1084,11 +1084,11 @@ UNIT_TEST(misuse_aborts) {
   char out[REPORT_LEN];
 
   UNIT_CHECK(REPORT(out, bad_range) == FAIL);
-  CHECK_SHOWS(out, "signal!: Aborted");
+  CHECK_SHOWS(out, "signal: Aborted");
   UNIT_CHECK(REPORT(out, bad_float) == FAIL);
-  CHECK_SHOWS(out, "signal!: Aborted");
+  CHECK_SHOWS(out, "signal: Aborted");
   UNIT_CHECK(REPORT(out, bad_coin) == FAIL);
-  CHECK_SHOWS(out, "signal!: Aborted");
+  CHECK_SHOWS(out, "signal: Aborted");
 
   return true;
 }
@@ -1203,7 +1203,7 @@ UNIT_TEST(expect_carry) {
   char out[REPORT_LEN];
 
   UNIT_CHECK(REPORT(out, expects_then_skips, .capacity = 4) == FAIL);
-  CHECK_SHOWS(out, "signal!: Aborted");
+  CHECK_SHOWS(out, "signal: Aborted");
   CHECK_HIDES(out, "expected!");
 
   return true;

@@ -84,7 +84,7 @@ shows "flaky" echo "$all"
 expect 0 "$B/bst" -s 0x10:3
 expect 1 "$B/failures" -s 0x1:5
 expect 1 "$B/failures" must_give_up
-shows "2 passed, 1 failed, 1 skipped (4 properties)" "$B/failures" must_pass must_defer must_abort 'must_give*'
+shows "2 passed, 1 failed, 1 skipped, 0 errored" "$B/failures" must_pass must_defer must_abort 'must_give*'
 expect 0 "$B/bst" insert_find -s 0x10:2147483647
 expect 0 "$B/bst" insert_find -s 0x10:18446744073709551615
 expect 0 "$B/failures" -s 0xdeadbeef:1 cut_list
@@ -112,6 +112,7 @@ for trials in "" "-t 300"; do
 done
 shows ":" echo "$rerun"
 shows "-t 300" echo "$rerun"
+shows "-t 1000" echo "$all"
 
 # invalid arguments 
 
@@ -146,8 +147,8 @@ shows "no properties match" "$B/failures" foobar*
 
 # process ending classification
 
-shows "signal!: Aborted" echo "$all"
-shows "exited!: predicate exited early with code 0" echo "$all"
+shows "signal: Aborted" echo "$all"
+shows "exited: early with code 0" echo "$all"
 
 # single rerun
 
