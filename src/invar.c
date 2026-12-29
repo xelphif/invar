@@ -449,7 +449,8 @@ struct result {
   int      skipped; // Counts the amount of discarded trials.
 };
 
-static bool resultcmp(struct result a, struct result b) {
+/* Whether two results have the same outcome, no matter the iteration. */
+static bool resulteq(struct result a, struct result b) {
   return (a.v == b.v) && (a.e == b.e) && (a.code == b.code);
 }
 
@@ -629,17 +630,15 @@ static bool isflaky(struct trial *tr, struct result base) {
   const struct invar_property *prop = tr->prop;
   struct tape                 *t    = &tr->shm->t;
 
-  bool flaky = false;
-
-  for (int i = 0; i < prop->cfg.replays && !flaky; i++) {
-    struct result a = execute(replay, tr);
+  for (int i = 0; i < prop->cfg.replays; i++) {
+    struct result r = execute(replay, tr);
 
     // A deterministic replay should have the same base output and the same
     // amount of words consumed.
-    flaky = !resultcmp(base, a) || t->off != t->len;
+    if (!resulteq(base, r) || t->off != t->len) return true;
   }
 
-  return flaky;
+  return false;
 }
 
 /*
@@ -664,13 +663,13 @@ static bool consider(struct shrinker *s) {
 
   if (tcmp(scratch, best) >= 0) return false;
 
-  bool accepted;
   tload(t, scratch->w, scratch->len);
-  if ((accepted = resultcmp(s->base, execute(replay, s->tr))))
-    // Counterexample is trimmed to what the predicate consumed.
-    tload(best, t->w, t->off);
+  if (!resulteq(s->base, execute(replay, s->tr))) return false;
 
-  return accepted;
+  // Counterexample is trimmed to what the predicate consumed.
+  tload(best, t->w, t->off);
+
+  return true;
 }
 
 /* Attempt to delete chunks of [8, 7, ..., 1] word(s), keeping the
