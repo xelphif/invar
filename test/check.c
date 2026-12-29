@@ -166,6 +166,18 @@ UNIT_TEST(check_timeout) {
   return true;
 }
 
+UNIT_TEST(check_load_longer) {
+  char     out[REPORT_LEN];
+  uint64_t w[] = {9, 9};
+
+  UNIT_CHECK(report(out, (struct invar_property)INVAR_PROP(small),
+                    (struct options){.w = w, .len = 2}) == FAIL);
+  CHECK_HIDES(out, "flaky");
+  CHECK_SHOWS(out, "a = 5\n");
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -175,6 +187,7 @@ struct utest tests[] = {
     UNIT(bernoulli_replay),
     UNIT(check_bad_note),
     UNIT(check_timeout),
+    UNIT(check_load_longer),
     {0},
 };
 

@@ -1046,6 +1046,10 @@ static enum verdict check(const struct options        *opts,
   if (opts->w) {
     tload(t, opts->w, opts->len);
     base = execute(replay, &tr);
+
+    // Drop any words that were not consumed. Otherwise, each replay looks like it
+    // consumed less than what was recorded, which we take as a sign of flakiness.
+    t->len = t->off;
   } else
     base = execute(run, &tr);
 
