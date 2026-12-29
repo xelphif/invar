@@ -222,7 +222,7 @@ Notes are recorded only on the final replay of a counterexample, so `invar_note`
 | `INVAR_CHECK(expr)` | fails the property if `expr` is false, and notes the expression |
 | `invar_alloc(ctx, size)` | allocates zeroed memory that is freed after the trial |
 
-`INVAR_CHECK` returns from the function it is used in, which must return `bool` and have the context in scope as `ctx`.
+`INVAR_CHECK` returns from the function it is used in, which must return `bool` and have the context in scope as `ctx`. We must therefore keep it out of blocks that cannot be left early, such as `fz_try` in MuPDF. There, we store the result and check it after the block.
 
 ### Expecting a signal
 
