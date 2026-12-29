@@ -83,7 +83,7 @@ Verifying 'hello_world' (seed: 0xdeadbeefdeadbeef)
 OK   commutativity
 FAIL vec_le_50
      seed: 0xe6c25224bf8ba440, iteration 0
-     |  v = [0, 51, 0]
+     |  v = [0, 0, 51]
      rerun: ./spec vec_le_50 -s 0xe6c25224bf8ba440:0 -t 50
 
 1 passed, 1 failed, 0 skipped, 0 errored
@@ -171,8 +171,8 @@ A seed only reproduces a failure while our generators and the number of trials r
 
 ```
 $ ./spec vec_le_50 -s 0xe6c25224bf8ba440:0 --dump
-AAAAAAAAAAAzAAAAAAAAAAAAAAAAAAAA
-$ ./spec vec_le_50 --load AAAAAAAAAAAzAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAADMAAAAAAAAA
+$ ./spec vec_le_50 --load AAAAAAAAAAAAAAAAAAAAADMAAAAAAAAA
 ```
 
 ## Writing properties
