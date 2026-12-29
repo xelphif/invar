@@ -129,6 +129,23 @@ UNIT_TEST(bernoulli_replay) {
   return true;
 }
 
+INVAR_PROPERTY(bad_note) {
+  invar_note(ctx, "good");
+  invar_note(ctx, "%d then %s", 5, (const char *)8);
+
+  return false;
+}
+
+UNIT_TEST(check_bad_note) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, bad_note) == FAIL);
+  CHECK_SHOWS(out, "|  good\n");
+  CHECK_HIDES(out, "5 then");
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -136,6 +153,7 @@ struct utest tests[] = {
 
     UNIT(check_certain),
     UNIT(bernoulli_replay),
+    UNIT(check_bad_note),
     {0},
 };
 

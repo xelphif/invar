@@ -857,8 +857,10 @@ static void phead(const struct printer *pr, const char *name, uint64_t seed,
 
 static void pnotes(const struct printer *pr, const struct notes *n) {
 
-  const char *p = n->buf;
-  while (*p != '\0') {
+  // Only the first len bytes hold complete lines. A predicate that crashes while
+  // formatting a note leaves part of it behind them.
+  const char *p = n->buf, *end = n->buf + n->len;
+  while (p < end) {
     const char *q = strchr(p, '\n');
     fprintf(pr->stream, "%*s|  %.*s", INDENT + 1, "", (int)(q - p) + 1, p);
     p = q + 1;
