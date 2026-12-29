@@ -943,6 +943,26 @@ UNIT_TEST(err_among_signals) {
   return true;
 }
 
+static void abort_anyway(void *) { abort(); }
+
+/* The operation did nothing, and it is only the cleanup that aborts. */
+INVAR_PROPERTY(expected_too_late) {
+  invar_defer(ctx, abort_anyway, NULL);
+  invar_expect(ctx, SIGABRT);
+
+  return true;
+}
+
+UNIT_TEST(expect_cleanup) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, expected_too_late) == FAIL);
+  CHECK_SHOWS(out, "expected!: Aborted, but the predicate returned\n"
+                   "     signal!: Aborted");
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -980,6 +1000,7 @@ struct utest tests[] = {
     UNIT(err_pinpoint),
     UNIT(err_together),
     UNIT(err_among_signals),
+    UNIT(expect_cleanup),
     {0},
 };
 

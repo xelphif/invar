@@ -602,7 +602,8 @@ struct result {
   enum ending { PENDING, RETURNED, EXITED, SIGNALED } e;
   int code; // Exit or signal code depending on the value of `e`.
 
-  int expects; // Signal that must end the predicate for it to pass, or 0.
+  int  expects; // Signal that must end the predicate for it to pass, or 0.
+  bool missed;  // Whether the predicate returned in spite of that.
 };
 
 /* How far a run has come. It outlives the child, so that we know which
@@ -625,7 +626,7 @@ static void advance(struct progress *p, enum verdict v) {
 
 static bool resulteq(struct result a, struct result b) {
   return (a.v == b.v) && (a.e == b.e) && (a.code == b.code) &&
-         (a.expects == b.expects);
+         (a.expects == b.expects) && (a.missed == b.missed);
 }
 
 /*
@@ -746,7 +747,7 @@ static void isolate(trial_fn fn, struct trial *tr) {
   if (r->e == PENDING) r->e = signaled ? SIGNALED : EXITED;
 
   // The predicate asked for this, so it is how the trial passes.
-  if (r->e == SIGNALED && r->code == r->expects)
+  if (r->e == SIGNALED && r->code == r->expects && !r->missed)
     r->v = tr->shm->t.overrun ? SKIP : OK;
 }
 
@@ -797,11 +798,17 @@ static enum verdict attempt(struct trial *tr) {
   };
 
   r->expects = 0;
+  r->missed  = false;
 
   // Set timeout if configured for property.
   if (prop->cfg.timeout) alarm(prop->cfg.timeout);
 
   bool ok = prop->predicate(&ctx);
+
+  // An operation that should have refused may have corrupted memory instead, in
+  // which case cleaning up is likely to abort. That must not pass for the
+  // signal that we expected.
+  r->missed = r->expects != 0;
 
   unmute(ctx.err);
   unwind(ctx.s);
@@ -811,7 +818,7 @@ static enum verdict attempt(struct trial *tr) {
   if (tr->shm->t.overrun) return SKIP;
 
   // Returning is a failure no matter the value if we expected a signal.
-  return ok && !r->expects ? OK : FAIL;
+  return ok && !r->missed ? OK : FAIL;
 }
 
 /* Seed the tape for the current iteration. */
@@ -1274,7 +1281,7 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
 
   if (r->v == FAIL && r->expects)
     palert(pr, "expected", "%s%s", strsignal(r->expects),
-           r->e == RETURNED ? ", but the predicate returned" : "");
+           r->missed ? ", but the predicate returned" : "");
 
   if (r->e == SIGNALED)
     palert(pr, "signal", "%s", strsignal(r->code));
