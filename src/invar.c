@@ -66,10 +66,9 @@ static void die(const char *filename, int ln, const char *fmt, ...) {
 
 #define die(fmt, ...) die(__FILE__, __LINE__, fmt __VA_OPT__(, ) __VA_ARGS__)
 
-/* Allocate `size` bytes or die trying. malloc may return NULL for zero bytes,
- * so we always ask for at least one. */
+/* Allocate `size` bytes or die trying. */
 static void *alloc(size_t size) {
-  void *ptr = malloc(size ? size : 1);
+  void *ptr = malloc(size);
 
   if (!ptr) die("failed to allocate %zu bytes", size);
 
@@ -921,6 +920,10 @@ static bool (*const passes[])(struct shrinker *) = {delete, zero, reduce, sort};
 static void shrink(struct trial *tr, struct result base) {
   struct tape *t = &tr->shm->t;
   size_t       n = t->len;
+
+  // The predicate fails without drawing anything, so there is nothing to
+  // shrink.
+  if (n == 0) return;
 
   uint64_t *w = alloc(sizeof(uint64_t) * n * 2);
 
