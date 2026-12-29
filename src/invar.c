@@ -836,8 +836,9 @@ static void pfield(const struct printer *pr, char *mark, const char *label,
 #define palert(printer, label, fmt, ...) \
   pfield(printer, "!", label, fmt __VA_OPT__(, ) __VA_ARGS__)
 
-static void phead(const struct printer *pr, const char *name, uint64_t seed,
-                  char **patterns) {
+static void phead(const struct printer *pr, const char *name, uint64_t seed) {
+  char **patterns = pr->o->patterns;
+
   if (pr->o->single) return;
 
   fprintf(pr->stream, "Verifying '%s' (seed: 0x%016" PRIx64, name, seed);
@@ -930,13 +931,13 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
           prop->name, prop->cfg.seed, r->iter);
 }
 
-static void psum(const struct printer *pr, int ac[ERR + 1]) {
+static void psum(const struct printer *pr, int tally[ERR + 1]) {
   if (pr->o->single) return;
 
-  int passed  = ac[OK];
-  int failed  = ac[FAIL];
-  int skipped = ac[SKIP];
-  int errors  = ac[ERR];
+  int passed  = tally[OK];
+  int failed  = tally[FAIL];
+  int skipped = tally[SKIP];
+  int errors  = tally[ERR];
 
   fprintf(pr->stream, "\n%d passed, %d failed, %d skipped", passed, failed,
           skipped);
@@ -1077,19 +1078,18 @@ static enum verdict check(const struct options        *opts,
 
 /* Verify a specification. */
 static int verify(const char *name, uint64_t seed, struct invar_property *props,
-                  struct options *opts, const struct printer *pr) {
+                  const struct options *opts, const struct printer *pr) {
+  int tally[ERR + 1] = {0};
 
-  int ac[ERR + 1] = {0};
-
-  phead(pr, name, seed, opts->patterns);
+  phead(pr, name, seed);
 
   for (const struct invar_property *prop = props; prop->predicate != NULL;
        prop++)
-    ac[check(opts, prop, pr)]++;
+    tally[check(opts, prop, pr)]++;
 
-  psum(pr, ac);
+  psum(pr, tally);
 
-  return ac[FAIL] || ac[SKIP] || ac[ERR];
+  return tally[FAIL] || tally[SKIP] || tally[ERR];
 }
 
 /*
