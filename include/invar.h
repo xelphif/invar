@@ -131,9 +131,8 @@ bool     invar_draw_bool(struct invar_context *ctx);
 /* Weighted coin flip, p should be a value between 0-100, aborts otherwise. */
 bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p);
 
-/* Draw in [min, max]. Aborts if min > max.
- * TODO: modify draw_range to be monotonic over ranges with negative integers.
- */
+/* Draw in [min, max]. Shrinks towards zero, or towards the bound closest to it
+ * if zero is not in range. Aborts if min > max. */
 int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max);
 
 /*

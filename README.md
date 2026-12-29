@@ -184,7 +184,7 @@ In order for the harness to shrink and reproduce our failures, we must take care
 
 - **They are deterministic.** All randomness must come from `ctx`. Before shrinking, the harness replays a failure to test this, and reports the property as flaky without shrinking it if the outcome changes.
 - **Zero is the simplest choice.** The shrinker lowers draws towards zero, and a tape that has run out returns only zeroes. A draw of zero should therefore terminate a structure (e.g. a list stops adding elements or a tree stops branching), otherwise a generator may never halt.
-- **Smaller draws yield simpler values.** The shrinker lowers a word with a binary search, which works best when a failure at some value implies a failure at every larger one. Note that `invar_draw_range` shrinks towards `min`, even when the range includes negative integers.
+- **Smaller draws yield simpler values.** The shrinker lowers a word with a binary search, which works best when a failure at some value implies a failure at every larger one. Signed draws shrink towards zero, and prefer a positive integer over a negative one.
 
 Consequently, a counterexample is a *local* minimum: the shrinker could not simplify it any further, but a simpler one may exist.
 

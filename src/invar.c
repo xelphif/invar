@@ -391,9 +391,10 @@ static uint64_t uniform(const struct tape *t, uint64_t n) {
 }
 
 /* Proposal in [0, n] which favors both ends, since bugs tend to hide there and
- * a wide range would almost never reach them. Narrow ranges stay uniform, so
- * that choosing from a table does not favor its first and last entries. */
-static uint64_t edged(const struct tape *t, uint64_t n) {
+ * a wide range would almost never reach them. The same goes for `mid`, unless
+ * it is 0. Narrow ranges stay uniform, so that choosing from a table does not
+ * favor its first and last entries. */
+static uint64_t edged(const struct tape *t, uint64_t n, uint64_t mid) {
   if (n < EDGE_MIN) return uniform(t, n);
 
   uint64_t r = tentropy(t);
@@ -403,13 +404,16 @@ static uint64_t edged(const struct tape *t, uint64_t n) {
     return 0;
   case 1:
     return n;
+  case 2:
+    if (mid) return mid;
+    [[fallthrough]];
   default:
     return bound(mix(r, 0), n);
   }
 }
 
 static uint64_t draw(struct tape *t, uint64_t n) {
-  return tchoose(t, edged(t, n), n);
+  return tchoose(t, edged(t, n, 0), n);
 }
 
 uint64_t invar_draw_u64(struct invar_context *ctx) {
@@ -440,10 +444,22 @@ bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p) {
   return tchoose(ctx->t, uniform(ctx->t, 99) < p, 1);
 }
 
+/* The words of a range that holds both signs are 0 to max, followed by -1 to
+ * min. Within each half a larger word is further from zero, which is what the
+ * binary search of the shrinker relies on. */
 int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max) {
   if (max < min) die("range must have min <= max");
 
-  return (int64_t)((uint64_t)min + draw(ctx->t, (uint64_t)max - (uint64_t)min));
+  // Unsigned arithmetic wraps around, which makes this safe for any range.
+  struct tape *t = ctx->t;
+  uint64_t     n = (uint64_t)max - (uint64_t)min;
+
+  if (min >= 0) return (uint64_t)min + draw(t, n);
+  if (max <= 0) return (uint64_t)max - draw(t, n);
+
+  uint64_t w = tchoose(t, edged(t, n, max), n);
+
+  return w <= (uint64_t)max ? w : (uint64_t)max - w;
 }
 
 /* Record 'note' calls into notes buffer in shared memory, which display

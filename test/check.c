@@ -495,6 +495,85 @@ UNIT_TEST(expect_signal) {
   return true;
 }
 
+/* Negative integers stop at the exact limit, as positive ones do. */
+INVAR_PROPERTY(above_minus_five) {
+  int64_t a = invar_draw_range(ctx, -1000, 1000);
+  invar_note(ctx, "a = %" PRId64, a);
+
+  return a >= -5;
+}
+
+INVAR_PROPERTY(near_zero) {
+  int64_t a = invar_draw_range(ctx, -1000, 1000);
+  invar_note(ctx, "a = %" PRId64, a);
+
+  return a >= -5 && a <= 5;
+}
+
+INVAR_PROPERTY(all_negative) {
+  int64_t a = invar_draw_range(ctx, -90, -10);
+  invar_note(ctx, "a = %" PRId64, a);
+
+  return a >= -20;
+}
+
+UNIT_TEST(range_shrinks_to_zero) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, above_minus_five) == FAIL);
+  CHECK_SHOWS(out, "a = -6\n");
+
+  UNIT_CHECK(REPORT(out, near_zero) == FAIL);
+  CHECK_SHOWS(out, "a = 6\n");
+
+  UNIT_CHECK(REPORT(out, all_negative) == FAIL);
+  CHECK_SHOWS(out, "a = -21\n");
+
+  return true;
+}
+
+/* Every word maps to its own integer, without leaving the range. */
+UNIT_TEST(range_words) {
+  uint64_t             w[1];
+  struct tape          t = tinit(1, w);
+  struct invar_context c = {.t = &t};
+
+  const int64_t ranges[][2] = {
+      {0,   9 },
+      {3,   9 },
+      {-9,  0 },
+      {-9,  -3},
+      {-1,  9 },
+      {-9,  1 },
+      {-4,  4 },
+      {5,   5 },
+      {-5,  -5},
+      {-10, 2 },
+      {0,   0 }
+  };
+
+  for (size_t i = 0; i < sizeof(ranges) / sizeof(*ranges); i++) {
+    int64_t min = ranges[i][0], max = ranges[i][1];
+    bool    seen[32] = {0};
+
+    for (int64_t j = 0; j <= max - min; j++) {
+      uint64_t word = j;
+      tload(&t, &word, 1);
+
+      int64_t x = invar_draw_range(&c, min, max);
+      UNIT_CHECK(x >= min && x <= max);
+      UNIT_CHECK(!seen[x - min]);
+      seen[x - min] = true;
+    }
+  }
+
+  uint64_t last = UINT64_MAX;
+  tload(&t, &last, 1);
+  UNIT_CHECK(invar_draw_range(&c, INT64_MIN, INT64_MAX) == INT64_MIN);
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -518,6 +597,8 @@ struct utest tests[] = {
     UNIT(alloc_zeroed),
     UNIT(check_expression),
     UNIT(expect_signal),
+    UNIT(range_shrinks_to_zero),
+    UNIT(range_words),
     {0},
 };
 
