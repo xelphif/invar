@@ -762,6 +762,13 @@ struct shrinker {
   struct tape scratch;
 };
 
+/* Copy the best tape into scratch, ready to be edited and considered. */
+static struct tape *candidate(struct shrinker *s) {
+  tload(&s->scratch, s->best.w, s->best.len);
+
+  return &s->scratch;
+}
+
 /* Evaluates candidate in shared memory. Accept a candidate if the
  * outcome matches. If accepted, copy the list in shared memory to our
  * best buffer, since replay mode clamps all values. */
@@ -784,16 +791,14 @@ static bool consider(struct shrinker *s) {
 /* Attempt to delete chunks of [8, 7, ..., 1] word(s), keeping the
  * smallest failing tape at a local minimum. */
 static bool delete(struct shrinker *s) {
-  struct tape *best    = &s->best;
-  struct tape *scratch = &s->scratch;
-  size_t       len     = best->len;
+  struct tape *best = &s->best;
+  size_t       len  = best->len;
 
   // We only advance i on unsuccessful cuts so that we do not skip words that
   // were slid into the ith index after a successful cut.
   for (size_t block = 8; block > 0; block--) {
     for (size_t i = 0; i + block <= best->len;) {
-      tload(scratch, best->w, best->len);
-      tcut(scratch, i, block);
+      tcut(candidate(s), i, block);
       if (!consider(s)) i++;
     }
   }
@@ -803,14 +808,12 @@ static bool delete(struct shrinker *s) {
 
 /* Attempt to zero chunks of [8, 7, ...,  1] word(s). */
 static bool zero(struct shrinker *s) {
-  struct tape *best    = &s->best;
-  struct tape *scratch = &s->scratch;
-  bool         zeroed  = false;
+  struct tape *best   = &s->best;
+  bool         zeroed = false;
 
   for (size_t block = 8; block > 0; block--) {
     for (size_t i = 0; i + block <= best->len; i++) {
-      tload(scratch, best->w, best->len);
-      tfill(scratch, i, 0, block);
+      tfill(candidate(s), i, 0, block);
       zeroed |= consider(s);
     }
   }
@@ -822,7 +825,6 @@ static bool zero(struct shrinker *s) {
  * failing word at a local minimum. */
 static bool reduce(struct shrinker *s) {
   struct tape *best    = &s->best;
-  struct tape *scratch = &s->scratch;
   bool         reduced = false;
 
   for (size_t i = 0; i < best->len; i++) {
@@ -837,8 +839,7 @@ static bool reduce(struct shrinker *s) {
     while (lo < hi) {
       uint64_t mid = lo + (hi - lo) / 2;
 
-      tload(scratch, best->w, best->len);
-      tfill(scratch, i, mid, 1);
+      tfill(candidate(s), i, mid, 1);
       if (consider(s)) {
         hi      = mid;
         reduced = true;
