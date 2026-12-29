@@ -145,6 +145,8 @@ The exit code is 0 if every property passed, 1 if any property did not, and 2 fo
 | `SKIP` | the harness gave up, since too many trials ran out of tape |
 | `ERR` | the child process exited abnormally after the predicate returned (e.g. a sanitizer found a leak) |
 
+A leak is only noticed when a child process exits, after many trials. The harness then looks for a single trial that causes the error, and shrinks it as it would any other failure. If it takes several trials to cause the error, the report has no counterexample. An expected signal ends the process before it can look for leaks, so any leak before it goes unnoticed.
+
 ### Reproducing failures
 
 The `rerun` line of a failure gives us the command that reproduces it:

@@ -853,6 +853,93 @@ UNIT_TEST(replays_quiet) {
   return true;
 }
 
+/* Makes the child exit as if a sanitizer had found a leak. */
+static bool leaked;
+
+static void exit_leaked(void) {
+  if (leaked) _exit(23);
+}
+
+static void leak(void) {
+  if (!leaked) atexit(exit_leaked);
+  leaked = true;
+}
+
+INVAR_PROPERTY(leaks_rarely) {
+  for (size_t i = 0; invar_draw_more(ctx, i, 20); i++) {
+    int a = invar_draw_u8(ctx);
+    invar_note(ctx, "%d", a);
+
+    if (a == 200) leak();
+  }
+
+  return true;
+}
+
+INVAR_PROPERTY(leaks_and_fails) {
+  int a = invar_draw_u8(ctx);
+  invar_note(ctx, "%d", a);
+
+  if (a >= 200) leak();
+
+  return a < 200;
+}
+
+UNIT_TEST(err_pinpoint) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, leaks_rarely) == ERR);
+  CHECK_SHOWS(out, "iteration ");
+  CHECK_SHOWS(out, "     |  200\n     rerun: spec leaks_rarely -s 0x");
+
+  UNIT_CHECK(REPORT(out, leaks_and_fails) == ERR);
+  CHECK_SHOWS(out, "     |  200\n     rerun");
+
+  return true;
+}
+
+/* Every trial is innocent on its own. */
+INVAR_PROPERTY(leaks_together) {
+  static int calls;
+  if (++calls == 50) leak();
+
+  return true;
+}
+
+UNIT_TEST(err_together) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, leaks_together) == ERR);
+  CHECK_HIDES(out, "iteration");
+  CHECK_HIDES(out, "rerun");
+
+  return true;
+}
+
+/* The trial to blame may be among others that end in an expected signal. */
+INVAR_PROPERTY(leaks_or_aborts) {
+  int a = invar_draw_u8(ctx);
+  invar_note(ctx, "%d", a);
+
+  if (a == 7) {
+    invar_expect(ctx, SIGABRT);
+    abort();
+  }
+
+  if (a > 220) leak();
+
+  return true;
+}
+
+UNIT_TEST(err_among_signals) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, leaks_or_aborts) == ERR);
+  CHECK_SHOWS(out, "     |  221\n     rerun");
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -887,6 +974,9 @@ struct utest tests[] = {
     UNIT(more_limits),
     UNIT(pick_element),
     UNIT(replays_quiet),
+    UNIT(err_pinpoint),
+    UNIT(err_together),
+    UNIT(err_among_signals),
     {0},
 };
 

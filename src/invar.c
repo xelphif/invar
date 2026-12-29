@@ -658,6 +658,7 @@ struct trial {
   struct shared *shm;
   struct notes  *n;      // where to record notes, NULL to drop them
   int            trials; // how many trials have to pass
+  uint64_t       end;    // iteration that a sweep stops at
   bool           quiet;  // whether to mute stderr, unless we record notes
 
   const struct invar_property *prop;
@@ -828,15 +829,58 @@ static enum verdict run(struct trial *tr) {
   return OK;
 }
 
-/* Run every trial. An expected signal takes the child with it, so the remaining
- * trials continue in another. */
-static struct result runall(struct trial *tr) {
+/* Run iterations up to `end`, only to see how the child exits. */
+static enum verdict sweep(struct trial *tr) {
+  for (struct progress *p = &tr->shm->p; p->iter != tr->end; p->iter++) {
+    begin(tr);
+    if (attempt(tr) == FAIL) return FAIL;
+  }
+
+  return OK;
+}
+
+/* Execute a function that runs several trials. An expected signal takes the
+ * child with it, so the remaining trials continue in another. */
+static struct result complete(trial_fn fn, struct trial *tr) {
   struct result r;
 
-  while ((r = execute(run, tr)).e == SIGNALED && r.v != FAIL)
+  while ((r = execute(fn, tr)).e == SIGNALED && r.v != FAIL)
     advance(&tr->shm->p, r.v);
 
   return r;
+}
+
+/* An error such as a leak only shows when the child exits, after any number of
+ * trials. Look for one that causes it on its own, by halving the iterations
+ * that it has to be among. If there is one, its tape and result are left
+ * behind. */
+static bool pinpoint(struct trial *tr, uint64_t first, struct result *r) {
+  struct progress *p  = &tr->shm->p;
+  uint64_t         lo = first, hi = tr->trials == 1 ? first + 1 : p->iter + 1;
+
+  while (hi - lo > 1) {
+    uint64_t mid = lo + (hi - lo) / 2;
+
+    p->iter = lo;
+    tr->end = mid;
+
+    if (complete(sweep, tr).v == ERR)
+      hi = mid;
+    else
+      lo = mid;
+  }
+
+  p->iter = lo;
+  tr->end = lo + 1;
+
+  struct result found = complete(sweep, tr);
+
+  p->iter = lo;
+
+  if (found.v != ERR) return false;
+
+  *r = found;
+  return true;
 }
 
 static enum verdict replay(struct trial *tr) {
@@ -870,6 +914,13 @@ static bool isflaky(struct trial *tr, struct result base) {
 
   return false;
 }
+
+/* What we know about a property once it was checked. */
+struct outcome {
+  struct result r;
+  bool          found; // whether the tape holds the trial to blame
+  bool          flaky; // whether replaying it gave a different result
+};
 
 /*
  * shrinking
@@ -1167,8 +1218,8 @@ static void pdump(const struct tape *t) {
 }
 
 static void pprop(const struct printer *pr, const struct invar_property *prop,
-                  const struct result *r, const struct shared *shm,
-                  bool flaky) {
+                  const struct outcome *o, const struct shared *shm) {
+  const struct result   *r = &o->r;
   const struct notes    *n = &shm->n;
   const struct tape     *t = &shm->t;
   const struct progress *p = &shm->p;
@@ -1183,7 +1234,7 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
     else
       pdetail(pr, "tape", "loaded");
   } else {
-    if (r->v == FAIL)
+    if (o->found)
       pdetail(pr, "seed", "0x%016" PRIx64 ", iteration %" PRIu64,
               prop->cfg.seed, p->iter);
     else {
@@ -1193,7 +1244,7 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
     }
   }
 
-  if (flaky) palert(pr, "flaky", "replays did not reproduce");
+  if (o->flaky) palert(pr, "flaky", "replays did not reproduce");
 
   if (r->v == FAIL && r->expects)
     palert(pr, "expected", "%s%s", strsignal(r->expects),
@@ -1207,11 +1258,11 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
     palert(pr, "err",
            "child exited abnormally after the predicate returned; see stderr");
 
-  if (flaky) return;
+  if (!o->found || o->flaky) return;
 
   pnotes(pr, n);
 
-  if (pr->o->single || r->v != FAIL) return;
+  if (pr->o->single) return;
 
   // The size of a structure depends on the number of trials.
   char trials[32] = "";
@@ -1333,42 +1384,44 @@ static enum verdict check(const struct options        *opts,
       .trials = opts->once ? 1 : prop->cfg.trials,
   };
 
-  struct result base;
+  struct outcome o = {0};
   if (opts->w) {
     tload(t, opts->w, opts->len);
-    base = execute(replay, &tr);
+    o.r = execute(replay, &tr);
 
     // Drop any words that were not consumed. Otherwise, each replay looks like
     // it consumed less than what was recorded, which we take as a sign of
     // flakiness.
     t->len = t->off;
   } else
-    base = runall(&tr);
+    o.r = complete(run, &tr);
 
   // From here on we only repeat what was already reported once.
   tr.quiet = true;
 
-  bool flaky = false;
-  if (base.v == FAIL) {
-    flaky = isflaky(&tr, base);
+  o.found = o.r.v == FAIL || o.r.v == ERR;
+  if (o.r.v == ERR && !opts->w) o.found = pinpoint(&tr, opts->first, &o.r);
+
+  if (o.found) {
+    o.flaky = isflaky(&tr, o.r);
 
     // If we don't have replays, we don't shrink since we cannot verify if the
     // predicate is flaky.
-    if (!flaky) {
-      if (prop->cfg.replays > 0) shrink(&tr, base);
+    if (!o.flaky) {
+      if (prop->cfg.replays > 0) shrink(&tr, o.r);
 
       exhibit(&tr);
     }
   }
 
-  if (opts->dump && base.v == FAIL && !flaky)
+  if (opts->dump && o.found && !o.flaky)
     pdump(t);
   else
-    pprop(pr, prop, &base, shm, flaky);
+    pprop(pr, prop, &o, shm);
 
   shmfree(shm, prop->cfg.capacity);
 
-  return base.v;
+  return o.r.v;
 }
 
 /* Verify a specification. */
