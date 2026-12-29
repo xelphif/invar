@@ -573,9 +573,9 @@ static bool attempt(struct trial *tr) {
 
   bool ok = prop->predicate(&ctx);
 
-  alarm(0);
-
   unwind(ctx.s);
+
+  alarm(0);
 
   return ok;
 }

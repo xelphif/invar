@@ -19,8 +19,9 @@
  *   capacity:   maximum words a tape can record
  *   inprocess:  whether or not to run without forking a child process
  *   timeout:    in seconds, the amount of time to timeout a child if it hangs
- *               during a run. Note that using this in combination with
- *               inprocess (no-fork) will interrupt the entire harness.
+ *               during a trial, deferred functions included. Note that using
+ *               this in combination with inprocess (no-fork) will interrupt the
+ *               entire harness.
  */
 #define INVAR_CONFIG_FIELDS(X) \
   X(uint64_t, seed)            \

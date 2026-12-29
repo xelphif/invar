@@ -146,6 +146,26 @@ UNIT_TEST(check_bad_note) {
   return true;
 }
 
+static void spin(void *) {
+  for (;;)
+    pause();
+}
+
+INVAR_PROPERTY(hangs_after) {
+  invar_defer(ctx, spin, NULL);
+
+  return true;
+}
+
+UNIT_TEST(check_timeout) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, hangs_after, .timeout = 1, .replays = -1) == FAIL);
+  CHECK_SHOWS(out, "signal!: Alarm clock");
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -154,6 +174,7 @@ struct utest tests[] = {
     UNIT(check_certain),
     UNIT(bernoulli_replay),
     UNIT(check_bad_note),
+    UNIT(check_timeout),
     {0},
 };
 
