@@ -38,6 +38,11 @@
 
 #define NOTES_LEN 4096
 
+/* Each end of a range that holds more than EDGE_MIN values is proposed once in
+ * every EDGE_ODDS draws. */
+#define EDGE_MIN  64
+#define EDGE_ODDS 16
+
 /*
  * utilities
  */
@@ -372,8 +377,26 @@ static uint64_t uniform(const struct tape *t, uint64_t n) {
   return bound(tentropy(t), n);
 }
 
+/* Proposal in [0, n] which favors both ends, since bugs tend to hide there and
+ * a wide range would almost never reach them. Narrow ranges stay uniform, so
+ * that choosing from a table does not favor its first and last entries. */
+static uint64_t edged(const struct tape *t, uint64_t n) {
+  if (n < EDGE_MIN) return uniform(t, n);
+
+  uint64_t r = tentropy(t);
+
+  switch (r % EDGE_ODDS) {
+  case 0:
+    return 0;
+  case 1:
+    return n;
+  default:
+    return bound(mix(r, 0), n);
+  }
+}
+
 static uint64_t draw(struct tape *t, uint64_t n) {
-  return tchoose(t, uniform(t, n), n);
+  return tchoose(t, edged(t, n), n);
 }
 
 uint64_t invar_draw_u64(struct invar_context *ctx) {

@@ -178,6 +178,8 @@ Predicates and generators draw their data from the following:
 | `invar_draw_bool(ctx)` | a boolean |
 | `invar_draw_bernoulli(ctx, p)` | `true` with a probability of `p` percent, where 0 and 100 are certain |
 
+Wide ranges favor their ends. Each end of a range with more than 64 values is drawn about once every 16 times, since that is where off-by-one errors and overflows are found. Narrow ranges are uniform, so picking an operation from a table does not favor the first and the last.
+
 In order for the harness to shrink and reproduce our failures, we must take care that our predicates and generators adhere to the following:
 
 - **They are deterministic.** All randomness must come from `ctx`. Before shrinking, the harness replays a failure to test this, and reports the property as flaky without shrinking it if the outcome changes.
@@ -222,7 +224,7 @@ We must keep in mind that without process isolation, a crash or a timeout within
 ## Limitations
 
 - There are no float or signed integer primitives (aside from `invar_draw_range`), nor any generator combinators.
-- Bounded draws use a modulo, so they are not perfectly uniform.
+- Draws are not uniform, and there is no way to ask for one that is. Bounded draws also use a modulo.
 - The harness is not portable outside of Linux/POSIX systems.
 
 ## License

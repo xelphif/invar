@@ -211,6 +211,40 @@ UNIT_TEST(check_ignored_signals) {
   return true;
 }
 
+/*
+ * draws
+ */
+
+/* Wide ranges reach both ends often, while narrow ones do not favor them. */
+UNIT_TEST(draw_edges) {
+  uint64_t             w[1];
+  struct tape          t = tinit(1, w);
+  struct invar_context c = {.t = &t};
+
+  int wide[2] = {0}, narrow[2] = {0};
+
+  for (int i = 0; i < 16000; i++) {
+    tseed(&t, i);
+    uint64_t x = invar_draw_u64(&c);
+    wide[0] += x == 0;
+    wide[1] += x == UINT64_MAX;
+
+    tseed(&t, i);
+    int64_t y = invar_draw_range(&c, -8, 7);
+    UNIT_CHECK(y >= -8 && y <= 7);
+    narrow[0] += y == -8;
+    narrow[1] += y == 7;
+  }
+
+  // both are expected 1000 times
+  for (int i = 0; i < 2; i++) {
+    UNIT_CHECK(wide[i] > 850 && wide[i] < 1150, "%d", wide[i]);
+    UNIT_CHECK(narrow[i] > 850 && narrow[i] < 1150, "%d", narrow[i]);
+  }
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -223,6 +257,7 @@ struct utest tests[] = {
     UNIT(check_load_longer),
     UNIT(config_capacity),
     UNIT(check_ignored_signals),
+    UNIT(draw_edges),
     {0},
 };
 

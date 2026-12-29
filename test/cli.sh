@@ -82,7 +82,7 @@ expect 0 "$B/bst" -s 0x10:3
 expect 1 "$B/failures" -s 0x1:5
 expect 0 "$B/bst" insert_find -s 0x10:2147483647
 expect 0 "$B/bst" insert_find -s 0x10:18446744073709551615
-expect 0 "$B/failures" -s 0xdeadbeef:0 cut_list
+expect 0 "$B/failures" -s 0xdeadbeef:1 cut_list
 
 # :n runs exactly one trial, even when -t asks for more.
 shows "discards: 1" "$B/failures" must_give_up -s 0x1:5
@@ -90,14 +90,14 @@ shows "discards: 1" "$B/failures" must_give_up -s 0x1:5 -t 50
 
 # A single property run reports the failing iteration; :n replays it with the same
 # shrunk counterexample, and a passing iteration stays passing.
-expect 1 "$B/failures" must_fail_later -s 0x185c7f2cfe9f35cc
-shows "iteration 135" "$B/failures" must_fail_later -s 0x185c7f2cfe9f35cc
-shows "a = 250" "$B/failures" must_fail_later -s 0x185c7f2cfe9f35cc:135
-expect 0 "$B/failures" must_fail_later -s 0x185c7f2cfe9f35cc:3
+expect 1 "$B/failures" must_fail_later -s 0xdeadbeef
+shows "iteration 15" "$B/failures" must_fail_later -s 0xdeadbeef
+shows "a = 250" "$B/failures" must_fail_later -s 0xdeadbeef:15
+expect 0 "$B/failures" must_fail_later -s 0xdeadbeef:3
 shows "iteration 32" "$B/failures" cut_list -s 0xdeadbeef:32
 
 # the last seed wins, without the iteration of an earlier one
-shows "0x00000000deadbeef, iteration 1" "$B/failures" cut_list -s 0x1:5 -s 0xdeadbeef
+shows "0x00000000deadbeef, iteration 0" "$B/failures" cut_list -s 0x1:5 -s 0xdeadbeef
 
 # invalid arguments 
 

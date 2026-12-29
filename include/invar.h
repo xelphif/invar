@@ -91,8 +91,10 @@ struct invar_property {
   type name(struct invar_context *ctx [[maybe_unused]] __VA_OPT__(, ) \
                 __VA_ARGS__)
 
-/* Modulo draws over the range of each type. If a tape is exhausted, drawing
- * returns 0. */
+/* Draw over the range of each type. If a tape is exhausted, drawing returns 0.
+ *
+ * Draws are not uniform. Wide ranges, including those of invar_draw_range,
+ * favor their lowest and highest values. */
 uint8_t  invar_draw_u8(struct invar_context *ctx);
 uint16_t invar_draw_u16(struct invar_context *ctx);
 uint32_t invar_draw_u32(struct invar_context *ctx);
