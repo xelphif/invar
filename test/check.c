@@ -75,7 +75,7 @@ UNIT_TEST(check_skip) {
 
   UNIT_CHECK(REPORT(out, draws, .capacity = 4) == OK);
   UNIT_CHECK(REPORT(out, draws, .capacity = 3) == SKIP);
-  CHECK_SHOWS(out, "discards: 100");
+  CHECK_SHOWS(out, "discards: 1000");
 
   return true;
 }
@@ -323,7 +323,7 @@ UNIT_TEST(expect_skip) {
   char out[REPORT_LEN];
 
   UNIT_CHECK(REPORT(out, expected_overrun, .capacity = 1) == SKIP);
-  CHECK_SHOWS(out, "discards: 100");
+  CHECK_SHOWS(out, "discards: 1000");
 
   return true;
 }

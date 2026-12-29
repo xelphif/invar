@@ -73,7 +73,7 @@ hides "seed: 0x0000000000000000" "$B/bst" -t 5
 shows "iteration 0" "$B/failures" -s 0x1234
 hides "iteration -1" "$B/failures" -s 0x1234
 
-shows "discards: 100" "$B/failures" -s 0x1234
+shows "discards: 1000" "$B/failures" -s 0x1234
 shows "flaky" "$B/failures" -s 0x1234
 
 # SEED:ITER 
@@ -140,7 +140,7 @@ shows "+gAAAAAAAAA=" "$B/failures" must_fail_later --load="+gAAAAAAAAA=" --dump
 shows "AQAAAAAAAAD7AAAAAAAAAA==" "$B/failures" cut_list --dump
 hides "cut_list" "$B/failures" cut_list --dump
 shows "flaky" "$B/failures" must_be_flaky --dump
-shows "discards: 100" "$B/failures" must_give_up --dump
+shows "discards: 1000" "$B/failures" must_give_up --dump
 
 expect 2 "$B/failures" *_word --dump
 shows "dump/load operations require a single property selection" "$B/failures" *_word --dump

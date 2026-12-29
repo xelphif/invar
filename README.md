@@ -247,7 +247,7 @@ struct invar_specification spec = {
 | Option | Default | Description |
 | --- | --- | --- |
 | `.seed` | random | pin the seed |
-| `.trials` | 100 | number of trials that must pass |
+| `.trials` | 1000 | number of trials that must pass |
 | `.replays` | 10 | number of replays used to test determinism, where -1 disables both the test and shrinking |
 | `.capacity` | 8192 | maximum number of draws in a single trial |
 | `.inprocess` | `false` | run without forking a child process |
