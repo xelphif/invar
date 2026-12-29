@@ -190,6 +190,26 @@ Consequently, a counterexample is a *local* minimum: the shrinker could not simp
 
 Notes are recorded only on the final replay of a counterexample, so `invar_note` may be called freely within a predicate.
 
+### Expecting an abort
+
+Some operations must refuse to continue, e.g. popping from an empty stack. We call `invar_expect_abort` right before such an operation, and from then on the only way for the trial to pass is by aborting:
+
+```C
+INVAR_PROPERTY(pop_empty_aborts) {
+  struct stack *s = genstack(ctx);
+  clear(s);
+
+  invar_expect_abort(ctx);
+  pop(s);
+
+  return true; // not reached, returning is always a failure
+}
+```
+
+Aborting before the call is still a failure, so a broken generator cannot pass for a working check. The operation's output to `stderr` is hidden, except when replaying the final counterexample.
+
+This does not work without process isolation. We must also leave out `abort_on_error=1` when we use sanitizers, since their reports would look like the abort we expected.
+
 ## Configuration
 
 Each property can be configured in the property table. The same options can be set for an entire specification through its `.cfg` member:

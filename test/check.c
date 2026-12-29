@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <sys/stat.h>
+
 #include "invar.c"
 #include "unit.h"
 
@@ -245,6 +247,106 @@ UNIT_TEST(draw_edges) {
   return true;
 }
 
+/*
+ * expected aborts
+ */
+
+INVAR_PROPERTY(expected) {
+  invar_draw_u8(ctx);
+
+  invar_expect_abort(ctx);
+  abort();
+}
+
+/* The abort is missing for a single value, which takes many children to reach.
+ */
+INVAR_PROPERTY(expected_mostly) {
+  uint8_t a = invar_draw_u8(ctx);
+  invar_note(ctx, "a = %d", a);
+
+  invar_expect_abort(ctx);
+  if (a != 200) abort();
+
+  return true;
+}
+
+INVAR_PROPERTY(expected_late) {
+  if (invar_draw_u8(ctx) > 5) abort();
+
+  invar_expect_abort(ctx);
+  abort();
+}
+
+INVAR_PROPERTY(expected_other) {
+  invar_expect_abort(ctx);
+  raise(SIGTERM);
+
+  return true;
+}
+
+UNIT_TEST(expect_abort) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, expected) == OK);
+  UNIT_CHECK(REPORT(out, expected, .capacity = 1) == OK);
+
+  UNIT_CHECK(REPORT(out, expected_late) == FAIL);
+  CHECK_SHOWS(out, "signal!: Aborted");
+
+  UNIT_CHECK(REPORT(out, expected_other) == FAIL);
+  CHECK_SHOWS(out, "signal!: Terminated");
+
+  return true;
+}
+
+UNIT_TEST(expect_abort_returned) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, expected_mostly, .trials = 5000) == FAIL);
+  CHECK_SHOWS(out, "abort!: expected, but the predicate returned");
+  CHECK_SHOWS(out, "a = 200\n");
+
+  return true;
+}
+
+INVAR_PROPERTY(expected_overrun) {
+  invar_draw_u8(ctx);
+  invar_draw_u8(ctx);
+
+  invar_expect_abort(ctx);
+  abort();
+}
+
+/* Running out of tape still discards the trial. */
+UNIT_TEST(expect_abort_skip) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, expected_overrun, .capacity = 1) == SKIP);
+  CHECK_SHOWS(out, "discards: 100");
+
+  return true;
+}
+
+INVAR_PROPERTY(expected_never) {
+  invar_expect_abort(ctx);
+
+  return true;
+}
+
+/* Without a child, stderr is ours and must be given back. */
+UNIT_TEST(expect_abort_unmute) {
+  char        out[REPORT_LEN];
+  struct stat a, b;
+
+  fstat(STDERR_FILENO, &a);
+  UNIT_CHECK(REPORT(out, expected_never, .inprocess = true) == FAIL);
+  fstat(STDERR_FILENO, &b);
+
+  UNIT_CHECK(a.st_dev == b.st_dev && a.st_ino == b.st_ino);
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -258,6 +360,10 @@ struct utest tests[] = {
     UNIT(config_capacity),
     UNIT(check_ignored_signals),
     UNIT(draw_edges),
+    UNIT(expect_abort),
+    UNIT(expect_abort_returned),
+    UNIT(expect_abort_skip),
+    UNIT(expect_abort_unmute),
     {0},
 };
 

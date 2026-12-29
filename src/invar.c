@@ -14,6 +14,7 @@
  */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <fnmatch.h>
 #include <getopt.h>
 #include <inttypes.h>
@@ -353,9 +354,12 @@ static void nclear(struct notes *n) {
 }
 
 struct invar_context {
-  struct tape  *t;
-  struct notes *n;
-  struct scope  s;
+  struct tape   *t;
+  struct notes  *n;
+  struct result *r;
+  struct scope   s;
+
+  int err; // Copy of stderr while it is muted, otherwise -1.
 };
 
 /* Public context wrapper for scope's defer function */
@@ -481,6 +485,8 @@ struct result {
    * initial state for run. */
   enum ending { PENDING, RETURNED, EXITED, SIGNALED } e;
   int code; // Exit or signal code depending on the value of `e`.
+
+  bool expects; // Whether the predicate has to abort in order to pass.
 };
 
 /* How far a run has come. It outlives the child, so that we know which
@@ -502,7 +508,8 @@ static void advance(struct progress *p, enum verdict v) {
 }
 
 static bool resulteq(struct result a, struct result b) {
-  return (a.v == b.v) && (a.e == b.e) && (a.code == b.code);
+  return (a.v == b.v) && (a.e == b.e) && (a.code == b.code) &&
+         (a.expects == b.expects);
 }
 
 /*
@@ -594,6 +601,10 @@ static void isolate(trial_fn fn, struct trial *tr) {
   if (r->e == RETURNED && r->code != 0) r->v = ERR;
 
   if (r->e == PENDING) r->e = signaled ? SIGNALED : EXITED;
+
+  // The predicate asked for this, so it is how the trial passes.
+  if (r->e == SIGNALED && r->code == SIGABRT && r->expects)
+    r->v = tr->shm->t.overrun ? SKIP : OK;
 }
 
 static struct result execute(trial_fn fn, struct trial *tr) {
@@ -613,28 +624,67 @@ static struct result execute(trial_fn fn, struct trial *tr) {
   return *r;
 }
 
+/* Redirect stderr to /dev/null. Returns a copy to restore it from, or -1 if
+ * there is nothing to mute. */
+static int mute(void) {
+  int saved = dup(STDERR_FILENO);
+  if (saved == -1) return -1;
+
+  int null = open("/dev/null", O_WRONLY);
+  if (null == -1) die("failed to open /dev/null: %s", strerror(errno));
+
+  dup2(null, STDERR_FILENO);
+  close(null);
+
+  return saved;
+}
+
+static void unmute(int saved) {
+  if (saved == -1) return;
+
+  dup2(saved, STDERR_FILENO);
+  close(saved);
+}
+
+void invar_expect_abort(struct invar_context *ctx) {
+  if (ctx->r->expects) return;
+
+  ctx->r->expects = true;
+
+  // Every trial would have the operation complain about the misuse that we are
+  // after. We only want to see it for the final counterexample.
+  if (!ctx->n) ctx->err = mute();
+}
+
 /* Run the predicate over the tape, which is either being recorded or replayed.
  * A trial that overruns the tape is discarded and reported as SKIP. */
 static enum verdict attempt(struct trial *tr) {
   const struct invar_property *prop = tr->prop;
+  struct result               *r    = &tr->shm->r;
 
   struct invar_context ctx = {
-      .t = &tr->shm->t,
-      .n = tr->n,
+      .t   = &tr->shm->t,
+      .n   = tr->n,
+      .r   = r,
+      .err = -1,
   };
+
+  r->expects = false;
 
   // Set timeout if configured for property.
   if (prop->cfg.timeout) alarm(prop->cfg.timeout);
 
   bool ok = prop->predicate(&ctx);
 
+  unmute(ctx.err);
   unwind(ctx.s);
 
   alarm(0);
 
   if (tr->shm->t.overrun) return SKIP;
 
-  return ok ? OK : FAIL;
+  // Returning is a failure no matter the value if we expected an abort.
+  return ok && !r->expects ? OK : FAIL;
 }
 
 /* Run the remaining trials, returning on first failure for potential
@@ -655,6 +705,17 @@ static enum verdict run(struct trial *tr) {
   }
 
   return OK;
+}
+
+/* Run every trial. One that aborts as expected takes its child with it, so the
+ * remaining trials continue in another. */
+static struct result runall(struct trial *tr) {
+  struct result r;
+
+  while ((r = execute(run, tr)).e == SIGNALED && r.v != FAIL)
+    advance(&tr->shm->p, r.v);
+
+  return r;
 }
 
 static enum verdict replay(struct trial *tr) {
@@ -952,6 +1013,8 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
     palert(pr, "signal", "%s", strsignal(r->code));
   else if (r->e == EXITED)
     palert(pr, "exited", "predicate exited early with code %d", r->code);
+  else if (r->v == FAIL && r->expects)
+    palert(pr, "abort", "expected, but the predicate returned");
   else if (r->v == ERR)
     palert(pr, "err",
            "child exited abnormally after the predicate returned; see stderr");
@@ -1086,7 +1149,7 @@ static enum verdict check(const struct options        *opts,
     // flakiness.
     t->len = t->off;
   } else
-    base = execute(run, &tr);
+    base = runall(&tr);
 
   bool flaky = false;
   if (base.v == FAIL) {

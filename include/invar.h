@@ -51,6 +51,15 @@ void invar_note(struct invar_context *ctx, const char *fmt, ...);
  * NULL for the fn argument defaults to free(ptr) */
 void invar_defer(struct invar_context *ctx, void (*fn)(void *), void *ptr);
 
+/* Expect the predicate to abort from here on. The trial passes if it does, and
+ * fails if it returns or ends in any other way. Call this right before the
+ * operation that must panic, so that an earlier abort is still a failure.
+ *
+ * This requires a child process, so it does not work with inprocess. Note that
+ * sanitizers abort as well when they are given abort_on_error=1, which makes
+ * their reports look like the abort we expected. */
+void invar_expect_abort(struct invar_context *ctx);
+
 /*
  * property: a predicate that must hold true for all generated inputs.
  */
