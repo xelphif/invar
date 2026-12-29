@@ -190,6 +190,15 @@ Consequently, a counterexample is a *local* minimum: the shrinker could not simp
 
 Notes are recorded only on the final replay of a counterexample, so `invar_note` may be called freely within a predicate.
 
+### Conveniences
+
+| Name | Effect |
+| --- | --- |
+| `INVAR_CHECK(expr)` | fails the property if `expr` is false, and notes the expression |
+| `invar_alloc(ctx, size)` | allocates zeroed memory that is freed after the trial |
+
+`INVAR_CHECK` returns from the function it is used in, which must return `bool` and have the context in scope as `ctx`.
+
 ### Expecting an abort
 
 Some operations must refuse to continue, e.g. popping from an empty stack. We call `invar_expect_abort` right before such an operation, and from then on the only way for the trial to pass is by aborting:

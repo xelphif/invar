@@ -81,6 +81,17 @@ struct invar_property {
 #define INVAR_PROPERTY(name) \
   static bool name(struct invar_context *ctx [[maybe_unused]])
 
+/* Fail the property if `expr` is false, and note which expression it was. Can
+ * be used in a predicate, or in any function that returns bool and has a `ctx`.
+ */
+#define INVAR_CHECK(expr)                         \
+  do {                                            \
+    if (!(expr)) {                                \
+      invar_note(ctx, "check failed: %s", #expr); \
+      return false;                               \
+    }                                             \
+  } while (0)
+
 /* Define a property in the property table. Function name is stringized, and
  * config parameter can be passed as variable args. */
 #define INVAR_PROP(fn, ...)                              \

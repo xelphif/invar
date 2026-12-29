@@ -449,6 +449,25 @@ UNIT_TEST(alloc_zeroed) {
   return true;
 }
 
+INVAR_PROPERTY(checks) {
+  int a = invar_draw_u8(ctx);
+
+  INVAR_CHECK(a >= 0);
+  INVAR_CHECK(a % 100 < 50);
+
+  return true;
+}
+
+UNIT_TEST(check_expression) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, checks) == FAIL);
+  CHECK_SHOWS(out, "check failed: a % 100 < 50\n");
+  CHECK_HIDES(out, "a >= 0");
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -470,6 +489,7 @@ struct utest tests[] = {
     UNIT(shrink_duplicates),
     UNIT(shrink_order),
     UNIT(alloc_zeroed),
+    UNIT(check_expression),
     {0},
 };
 
