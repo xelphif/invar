@@ -60,6 +60,9 @@ void invar_defer(struct invar_context *ctx, void (*fn)(void *), void *ptr);
  * their reports look like the abort we expected. */
 void invar_expect_abort(struct invar_context *ctx);
 
+/* Allocate zeroed memory that is freed after the trial. */
+void *invar_alloc(struct invar_context *ctx, size_t size);
+
 /*
  * property: a predicate that must hold true for all generated inputs.
  */

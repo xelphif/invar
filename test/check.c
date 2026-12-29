@@ -426,6 +426,29 @@ UNIT_TEST(shrink_order) {
   return true;
 }
 
+/*
+ * conveniences
+ */
+
+INVAR_PROPERTY(allocates) {
+  unsigned char *p = invar_alloc(ctx, 64);
+  size_t         i = invar_draw_range(ctx, 0, 63);
+
+  bool zero = p[i] == 0;
+  p[i]      = 1;
+
+  return zero;
+}
+
+/* Memory is zeroed, and a leak would be an ERR under sanitizers. */
+UNIT_TEST(alloc_zeroed) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, allocates) == OK);
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -446,6 +469,7 @@ struct utest tests[] = {
     UNIT(shrink_length),
     UNIT(shrink_duplicates),
     UNIT(shrink_order),
+    UNIT(alloc_zeroed),
     {0},
 };
 

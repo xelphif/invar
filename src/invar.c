@@ -369,6 +369,13 @@ void invar_defer(struct invar_context *ctx, void (*fn)(void *), void *ptr) {
   defer(&ctx->s, fn, ptr);
 }
 
+void *invar_alloc(struct invar_context *ctx, size_t size) {
+  void *ptr = memset(alloc(size), 0, size);
+  invar_defer(ctx, NULL, ptr);
+
+  return ptr;
+}
+
 /*
  * predicate api
  */
