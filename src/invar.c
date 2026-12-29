@@ -57,6 +57,16 @@ static void die(const char *filename, int ln, const char *fmt, ...) {
 
 #define die(fmt, ...) die(__FILE__, __LINE__, fmt __VA_OPT__(, ) __VA_ARGS__)
 
+/* Allocate `size` bytes or die trying. malloc may return NULL for zero bytes,
+ * so we always ask for at least one. */
+static void *alloc(size_t size) {
+  void *ptr = malloc(size ? size : 1);
+
+  if (!ptr) die("failed to allocate %zu bytes", size);
+
+  return ptr;
+}
+
 /* FNV-1a hashing algorithm. Further reading:
  * https://en.wikipedia.org/wiki/Fowler-Noll-Vo_hash_function */
 static uint64_t hash(const char *str) {
@@ -299,9 +309,7 @@ struct scope {
 };
 
 static void defer(struct scope *s, void (*fn)(void *), void *ptr) {
-  struct deferral *d = malloc(sizeof(struct deferral));
-
-  if (!d) die("failed to allocate deferral node");
+  struct deferral *d = alloc(sizeof(struct deferral));
 
   d->fn  = fn ? fn : free;
   d->ptr = ptr;
@@ -747,8 +755,7 @@ static void shrink(struct trial *tr, struct result base) {
   struct tape *t = &tr->shm->t;
   size_t       n = t->len;
 
-  uint64_t *w = malloc(sizeof(uint64_t) * n * 2);
-  if (!w) die("could not allocate shrink tapes");
+  uint64_t *w = alloc(sizeof(uint64_t) * n * 2);
 
   struct shrinker s = {
       .tr      = tr,
@@ -863,9 +870,7 @@ static void pstatus(const struct printer *pr, enum verdict v,
 }
 
 static void pdump(const struct tape *t) {
-  char *str = malloc(b64size(t->len) + 1);
-
-  if (!str) die("could not allocate buffer for tape dump");
+  char *str = alloc(b64size(t->len) + 1);
 
   b64enc(str, t->w, t->len);
   puts(str);
@@ -1242,8 +1247,7 @@ static struct options parse(int argc, char *argv[]) {
 
     if (!opts.len) usage(stderr, argv[0], 2, "load with no tape");
 
-    opts.w = malloc(sizeof(uint64_t) * opts.len);
-    if (!opts.w) die("could not allocate words buffer");
+    opts.w = alloc(sizeof(uint64_t) * opts.len);
 
     if (!b64dec(tape, len, opts.w, &opts.len))
       usage(stderr, argv[0], 2, "bad base64 string");
