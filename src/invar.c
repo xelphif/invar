@@ -446,8 +446,8 @@ struct result {
   enum ending { PENDING, RETURNED, EXITED, SIGNALED } e;
   int code; // Exit or signal code depending on the value of `e`.
 
-  int iter;    // Index of the current iteration.
-  int skipped; // Counts the amount of discarded trials.
+  uint64_t iter;    // Index of the current iteration.
+  int      skipped; // Counts the amount of discarded trials.
 };
 
 static bool resultcmp(struct result a, struct result b) {
@@ -582,7 +582,7 @@ static bool attempt(struct trial *tr) {
 
 /* Run a single trial at iteration `i`. A trial that overruns the tape is
  * discarded and reported as SKIP. */
-static enum verdict step(struct trial *tr, int i) {
+static enum verdict step(struct trial *tr, uint64_t i) {
   const struct invar_property *prop = tr->prop;
   struct tape                 *t    = &tr->shm->t;
   struct result               *r    = &tr->shm->r;
@@ -604,7 +604,8 @@ static enum verdict run(struct trial *tr) {
   const struct invar_property *prop = tr->prop;
   struct result               *r    = &tr->shm->r;
 
-  for (int i = tr->first, passed = 0; passed < prop->cfg.trials; i++) {
+  int passed = 0;
+  for (uint64_t i = tr->first; passed < prop->cfg.trials; i++) {
     enum verdict v = step(tr, i);
 
     // If we discard too many trials, we give up on the property.
@@ -903,8 +904,8 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
       pdetail(pr, "tape", "loaded");
   } else {
     if (r->v == FAIL)
-      pdetail(pr, "seed", "0x%016" PRIx64 ", iteration %d", prop->cfg.seed,
-              r->iter);
+      pdetail(pr, "seed", "0x%016" PRIx64 ", iteration %" PRIu64,
+              prop->cfg.seed, r->iter);
     else {
       pdetail(pr, "seed", "0x%016" PRIx64, prop->cfg.seed);
 
@@ -928,8 +929,8 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
 
   if (pr->o->single || r->v != FAIL) return;
 
-  pdetail(pr, "rerun", "%s %s -s 0x%016" PRIx64 ":%d", pr->cmd, prop->name,
-          prop->cfg.seed, r->iter);
+  pdetail(pr, "rerun", "%s %s -s 0x%016" PRIx64 ":%" PRIu64, pr->cmd,
+          prop->name, prop->cfg.seed, r->iter);
 }
 
 static void psum(const struct printer *pr, int ac[ERR + 1]) {
@@ -1192,7 +1193,7 @@ static struct options parse(int argc, char *argv[]) {
       char *rest = strchr(optarg, delimiter);
       if (rest) {
         iter = true;
-        if (!uparse(rest + 1, &opts.first, INT_MAX, 0, 10))
+        if (!uparse(rest + 1, &opts.first, UINT64_MAX, 0, 10))
           usage(stderr, argv[0], 2, "invalid iteration: %s", optarg);
       }
 

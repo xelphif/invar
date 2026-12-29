@@ -80,6 +80,8 @@ shows "flaky" "$B/failures" -s 0x1234
 
 expect 0 "$B/bst" -s 0x10:3
 expect 1 "$B/failures" -s 0x1:5
+expect 0 "$B/bst" insert_find -s 0x10:2147483647
+expect 0 "$B/bst" insert_find -s 0x10:18446744073709551615
 expect 0 "$B/failures" -s 0xdeadbeef:0 cut_list
 
 # :n runs exactly one trial, even when -t asks for more.
