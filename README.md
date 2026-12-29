@@ -159,7 +159,9 @@ This seed belongs to the property itself, and differs from the seed in the heade
 $ ./spec -s 0xdeadbeefdeadbeef
 ```
 
-A seed only reproduces a failure while our generators remain the same. We can also save the shrunken choice sequence itself and load it later:
+An iteration on its own runs a single trial, but structures are as large as they would be in a full run. The `rerun` line therefore includes `-t` if we passed it.
+
+A seed only reproduces a failure while our generators and the number of trials remain the same. We can also save the shrunken choice sequence itself and load it later:
 
 ```
 $ ./spec vec_le_50 -s 0xe6c25224bf8ba440:0 --dump
@@ -182,6 +184,21 @@ Predicates and generators draw their data from the following:
 | `invar_draw_bernoulli(ctx, p)` | `true` with a probability of `p` percent, where 0 and 100 are certain |
 
 Wide ranges favor their ends. Each end of a range with more than 64 values is drawn about once every 16 times, since that is where off-by-one errors and overflows are found. Narrow ranges are uniform, so picking an operation from a table does not favor the first and the last.
+
+### Structures
+
+We build a structure by asking for each element whether there should be another:
+
+```C
+for (size_t i = 0; invar_draw_more(ctx, i, 100); i++)
+  push(stack, invar_draw_u8(ctx));
+```
+
+The length is limited to a part of the maximum, which grows over the first three quarters of the trials and stays at the maximum for the rest. We therefore see a simple failure before a complex one. Below that limit, each length is equally likely.
+
+Drawing the length first works as well, but the shrinker is then unable to remove elements from the middle of the structure.
+
+### Rules
 
 In order for the harness to shrink and reproduce our failures, we must take care that our predicates and generators adhere to the following:
 

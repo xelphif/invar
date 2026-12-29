@@ -209,6 +209,10 @@ struct tape {
   bool overrun; /* tape exceeded flag */
   bool replay;  /* replay flag */
 
+  /* structures may reach size / full of their maximum during generation */
+  uint64_t size;
+  uint64_t full;
+
   uint64_t  seed; /* seed for the current generation run */
   uint64_t *w;
 };
@@ -217,6 +221,8 @@ static struct tape tinit(size_t capacity, uint64_t *w) {
   struct tape t = {0};
   t.cap         = capacity;
   t.w           = w;
+  t.size        = 1;
+  t.full        = 1;
 
   return t;
 }
@@ -235,6 +241,14 @@ static void tseed(struct tape *t, uint64_t seed) {
   t->overrun = false;
   t->replay  = false;
   t->seed    = seed;
+}
+
+/* Let structures grow over the first three quarters of the trials, so that
+ * simple failures are found before complex ones. The rest of them run at full
+ * size, as bugs near a limit would hardly be tested otherwise. */
+static void tgrow(struct tape *t, uint64_t iter, uint64_t trials) {
+  t->full = trials - trials / 4;
+  t->size = iter < t->full ? iter + 1 : t->full;
 }
 
 /* Replace contents with `len` words from `w`, ready to be replayed. */
@@ -445,12 +459,22 @@ bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p) {
   return tchoose(ctx->t, uniform(ctx->t, 99) < p, 1);
 }
 
+/* The part of `max` that the current trial may reach, which is at least 1. */
+static uint64_t limit(const struct tape *t, uint64_t max) {
+  // Split up, as max * size could overflow.
+  uint64_t n = max / t->full * t->size + max % t->full * t->size / t->full;
+
+  return n ? n : max > 0;
+}
+
 /* A length is uniform if, out of the n lengths that remain, we stop at this one
  * with a probability of 1/n. */
 bool invar_draw_more(struct invar_context *ctx, size_t i, size_t max) {
   struct tape *t    = ctx->t;
-  bool         more = i < max && uniform(t, max - i) != 0;
+  uint64_t     n    = limit(t, max);
+  bool         more = i < n && uniform(t, n - i) != 0;
 
+  // Replays are only bound by max, so they do not depend on the iteration.
   return tchoose(t, more, i < max);
 }
 
@@ -632,7 +656,8 @@ static void shmfree(struct shared *shm, size_t capacity) {
 /* Trial data */
 struct trial {
   struct shared *shm;
-  struct notes  *n; // where to record notes, NULL to drop them
+  struct notes  *n;      // where to record notes, NULL to drop them
+  int            trials; // how many trials have to pass
 
   const struct invar_property *prop;
 };
@@ -772,16 +797,24 @@ static enum verdict attempt(struct trial *tr) {
   return ok && !r->expects ? OK : FAIL;
 }
 
+/* Seed the tape for the current iteration. */
+static void begin(struct trial *tr) {
+  const struct invar_config *cfg  = &tr->prop->cfg;
+  uint64_t                   iter = tr->shm->p.iter;
+
+  tseed(&tr->shm->t, mix(cfg->seed, iter));
+  tgrow(&tr->shm->t, iter, cfg->trials);
+}
+
 /* Run the remaining trials, returning on first failure for potential
  * shrinking. If we discard too many of them, we give up on the property. */
 static enum verdict run(struct trial *tr) {
-  const struct invar_config *cfg = &tr->prop->cfg;
-  struct progress           *p   = &tr->shm->p;
+  struct progress *p = &tr->shm->p;
 
-  while (p->passed < cfg->trials) {
-    if (p->skipped == cfg->trials) return SKIP;
+  while (p->passed < tr->trials) {
+    if (p->skipped == tr->trials) return SKIP;
 
-    tseed(&tr->shm->t, mix(cfg->seed, p->iter));
+    begin(tr);
 
     enum verdict v = attempt(tr);
     if (v == FAIL) return FAIL;
@@ -1034,6 +1067,7 @@ struct options {
   char   **patterns; // patterns we are using to filter property
   bool     single;   // if we are only running one property
   bool     dump;     // if we are dumping a tape
+  bool     once;     // if we are only running the first iteration
   uint64_t first;    // first iteration to run
 
   struct invar_config env;
@@ -1176,8 +1210,13 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
 
   if (pr->o->single || r->v != FAIL) return;
 
-  pdetail(pr, "rerun", "%s %s -s 0x%016" PRIx64 ":%" PRIu64, pr->cmd,
-          prop->name, prop->cfg.seed, p->iter);
+  // The size of a structure depends on the number of trials.
+  char trials[32] = "";
+  if (pr->o->env.trials)
+    snprintf(trials, sizeof(trials), " -t %d", pr->o->env.trials);
+
+  pdetail(pr, "rerun", "%s %s -s 0x%016" PRIx64 ":%" PRIu64 "%s", pr->cmd,
+          prop->name, prop->cfg.seed, p->iter, trials);
 }
 
 static void psum(const struct printer *pr, int tally[ERR + 1]) {
@@ -1286,8 +1325,9 @@ static enum verdict check(const struct options        *opts,
   shm->p.iter = opts->first;
 
   struct trial tr = {
-      .prop = prop,
-      .shm  = shm,
+      .prop   = prop,
+      .shm    = shm,
+      .trials = opts->once ? 1 : prop->cfg.trials,
   };
 
   struct result base;
@@ -1409,7 +1449,6 @@ static struct options parse(int argc, char *argv[]) {
 
   int         opt;
   uint64_t    n;
-  bool        iter = false;
   const char *tape = NULL;
 
   struct option long_options[] = {
@@ -1441,7 +1480,7 @@ static struct options parse(int argc, char *argv[]) {
 
       // A repeated flag replaces the previous one, along with its iteration.
       char *rest = strchr(optarg, delimiter);
-      iter       = rest != NULL;
+      opts.once  = rest != NULL;
       opts.first = 0;
       if (rest) {
         if (!uparse(rest + 1, &opts.first, UINT64_MAX, 0, 10))
@@ -1479,8 +1518,6 @@ static struct options parse(int argc, char *argv[]) {
       abort();
     }
   }
-
-  if (iter) opts.env.trials = 1;
 
   if (argc - optind == 1 && !strpbrk(argv[optind], "*?[\\")) opts.single = true;
 

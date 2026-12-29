@@ -743,6 +743,55 @@ UNIT_TEST(more_shrinks) {
   return true;
 }
 
+UNIT_TEST(more_grows) {
+  uint64_t             w[128];
+  struct tape          t = tinit(128, w);
+  struct invar_context c = {.t = &t};
+
+  size_t longest[4] = {0};
+
+  for (int i = 0; i < 1000; i++) {
+    tseed(&t, i);
+    tgrow(&t, i, 1000);
+
+    size_t n = draw_length(&c, 100);
+    if (n > longest[i / 250]) longest[i / 250] = n;
+  }
+
+  UNIT_CHECK(longest[0] > 25 && longest[0] <= 34, "%zu", longest[0]);
+  UNIT_CHECK(longest[1] > 55 && longest[1] <= 67, "%zu", longest[1]);
+  UNIT_CHECK(longest[2] > 88, "%zu", longest[2]);
+  UNIT_CHECK(longest[3] == 100, "%zu", longest[3]);
+
+  return true;
+}
+
+/* Neither the size nor the limit can overflow, and one element always fits. */
+UNIT_TEST(more_limits) {
+  struct tape t = tinit(0, NULL);
+
+  UNIT_CHECK(limit(&t, 7) == 7);
+
+  tgrow(&t, 0, 1000);
+  UNIT_CHECK(limit(&t, 0) == 0);
+  UNIT_CHECK(limit(&t, 5) == 1);
+  UNIT_CHECK(limit(&t, 7500) == 10);
+
+  tgrow(&t, 374, 1000);
+  UNIT_CHECK(limit(&t, 1000) == 500);
+  UNIT_CHECK(limit(&t, UINT64_MAX) == UINT64_MAX / 2);
+
+  tgrow(&t, UINT64_MAX, 1000);
+  UNIT_CHECK(limit(&t, UINT64_MAX) == UINT64_MAX);
+
+  for (int trials = 1; trials < 9; trials++) {
+    tgrow(&t, trials - 1, trials);
+    UNIT_CHECK(limit(&t, 100) == 100, "%d", trials);
+  }
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -773,6 +822,8 @@ struct utest tests[] = {
     UNIT(float_bounds),
     UNIT(more_uniform),
     UNIT(more_shrinks),
+    UNIT(more_grows),
+    UNIT(more_limits),
     {0},
 };
 

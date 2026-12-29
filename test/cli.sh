@@ -99,6 +99,15 @@ shows "iteration 32" "$B/failures" cut_list -s 0xdeadbeef:32
 # the last seed wins, without the iteration of an earlier one
 shows "0x00000000deadbeef, iteration 0" "$B/failures" cut_list -s 0x1:5 -s 0xdeadbeef
 
+# a structure has the same size again when its iteration is run on its own
+for trials in "" "-t 300"; do
+  rerun=$("$B/failures" 'must_fail_lon*' -s 0x1234 $trials | sed -n 's/.*rerun: //p')
+  expect 1 $rerun
+  shows "n = 18" $rerun
+done
+shows ":" echo "$rerun"
+shows "-t 300" echo "$rerun"
+
 # invalid arguments 
 
 expect 2 "$B/bst" -s 0

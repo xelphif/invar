@@ -137,8 +137,10 @@ int64_t invar_draw_i64(struct invar_context *ctx);
 bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p);
 
 /* Whether to add another element to a structure that holds `i` of them, never
- * exceeding `max`. Every length is equally likely, and since each element comes
- * with a draw of its own, the shrinker can remove any of them.
+ * exceeding `max`. Lengths are limited to a part of `max` that grows over the
+ * first three quarters of the trials, and are equally likely up to there. Since
+ * each element comes with a draw of its own, the shrinker can remove any of
+ * them.
  *
  *   for (size_t i = 0; invar_draw_more(ctx, i, 100); i++)
  *     push(stack, invar_draw_u8(ctx));
