@@ -495,7 +495,7 @@ struct result {
   enum ending { PENDING, RETURNED, EXITED, SIGNALED } e;
   int code; // Exit or signal code depending on the value of `e`.
 
-  bool expects; // Whether the predicate has to abort in order to pass.
+  int expects; // Signal that must end the predicate for it to pass, or 0.
 };
 
 /* How far a run has come. It outlives the child, so that we know which
@@ -612,7 +612,7 @@ static void isolate(trial_fn fn, struct trial *tr) {
   if (r->e == PENDING) r->e = signaled ? SIGNALED : EXITED;
 
   // The predicate asked for this, so it is how the trial passes.
-  if (r->e == SIGNALED && r->code == SIGABRT && r->expects)
+  if (r->e == SIGNALED && r->code == r->expects)
     r->v = tr->shm->t.overrun ? SKIP : OK;
 }
 
@@ -655,10 +655,16 @@ static void unmute(int saved) {
   close(saved);
 }
 
-void invar_expect_abort(struct invar_context *ctx) {
-  if (ctx->r->expects) return;
+void invar_expect(struct invar_context *ctx, int sig) {
+  // SIGALRM is how a trial times out, so expecting it would let a hang pass.
+  if (sig <= 0 || sig >= NSIG || sig == SIGALRM)
+    die("cannot expect signal %d", sig);
 
-  ctx->r->expects = true;
+  bool muted = ctx->r->expects != 0;
+
+  ctx->r->expects = sig;
+
+  if (muted) return;
 
   // Every trial would have the operation complain about the misuse that we are
   // after. We only want to see it for the final counterexample.
@@ -678,7 +684,7 @@ static enum verdict attempt(struct trial *tr) {
       .err = -1,
   };
 
-  r->expects = false;
+  r->expects = 0;
 
   // Set timeout if configured for property.
   if (prop->cfg.timeout) alarm(prop->cfg.timeout);
@@ -692,7 +698,7 @@ static enum verdict attempt(struct trial *tr) {
 
   if (tr->shm->t.overrun) return SKIP;
 
-  // Returning is a failure no matter the value if we expected an abort.
+  // Returning is a failure no matter the value if we expected a signal.
   return ok && !r->expects ? OK : FAIL;
 }
 
@@ -716,8 +722,8 @@ static enum verdict run(struct trial *tr) {
   return OK;
 }
 
-/* Run every trial. One that aborts as expected takes its child with it, so the
- * remaining trials continue in another. */
+/* Run every trial. An expected signal takes the child with it, so the remaining
+ * trials continue in another. */
 static struct result runall(struct trial *tr) {
   struct result r;
 
@@ -1082,12 +1088,14 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
 
   if (flaky) palert(pr, "flaky", "replays did not reproduce");
 
+  if (r->v == FAIL && r->expects)
+    palert(pr, "expected", "%s%s", strsignal(r->expects),
+           r->e == RETURNED ? ", but the predicate returned" : "");
+
   if (r->e == SIGNALED)
     palert(pr, "signal", "%s", strsignal(r->code));
   else if (r->e == EXITED)
     palert(pr, "exited", "predicate exited early with code %d", r->code);
-  else if (r->v == FAIL && r->expects)
-    palert(pr, "abort", "expected, but the predicate returned");
   else if (r->v == ERR)
     palert(pr, "err",
            "child exited abnormally after the predicate returned; see stderr");

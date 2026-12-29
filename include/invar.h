@@ -51,14 +51,18 @@ void invar_note(struct invar_context *ctx, const char *fmt, ...);
  * NULL for the fn argument defaults to free(ptr) */
 void invar_defer(struct invar_context *ctx, void (*fn)(void *), void *ptr);
 
-/* Expect the predicate to abort from here on. The trial passes if it does, and
- * fails if it returns or ends in any other way. Call this right before the
- * operation that must panic, so that an earlier abort is still a failure.
+/* Expect signal `sig` to end the predicate from here on, e.g. SIGABRT for an
+ * operation that must panic. The trial passes if it does, and fails if the
+ * predicate returns or ends in any other way. Call this right before the
+ * operation, so that an earlier signal is still a failure.
+ *
+ * SIGSEGV is weak evidence that an operation was refused, since it may as well
+ * have gone out of bounds. SIGALRM is reserved for timeouts.
  *
  * This requires a child process, so it does not work with inprocess. Note that
- * sanitizers abort as well when they are given abort_on_error=1, which makes
- * their reports look like the abort we expected. */
-void invar_expect_abort(struct invar_context *ctx);
+ * sanitizers replace some signals with their own report, and that they abort as
+ * well when given abort_on_error=1. */
+void invar_expect(struct invar_context *ctx, int sig);
 
 /* Allocate zeroed memory that is freed after the trial. */
 void *invar_alloc(struct invar_context *ctx, size_t size);

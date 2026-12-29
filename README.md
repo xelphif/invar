@@ -199,25 +199,30 @@ Notes are recorded only on the final replay of a counterexample, so `invar_note`
 
 `INVAR_CHECK` returns from the function it is used in, which must return `bool` and have the context in scope as `ctx`.
 
-### Expecting an abort
+### Expecting a signal
 
-Some operations must refuse to continue, e.g. popping from an empty stack. We call `invar_expect_abort` right before such an operation, and from then on the only way for the trial to pass is by aborting:
+Some operations must refuse to continue, e.g. popping from an empty stack. We call `invar_expect` right before such an operation, and from then on the only way for the trial to pass is by receiving that signal:
 
 ```C
 INVAR_PROPERTY(pop_empty_aborts) {
   struct stack *s = genstack(ctx);
   clear(s);
 
-  invar_expect_abort(ctx);
+  invar_expect(ctx, SIGABRT);
   pop(s);
 
-  return true; // not reached, returning is always a failure
+  return false; // not reached, returning is always a failure
 }
 ```
 
-Aborting before the call is still a failure, so a broken generator cannot pass for a working check. The operation's output to `stderr` is hidden, except when replaying the final counterexample.
+A signal before the call is still a failure, so a broken generator cannot pass for a working check. The operation's output to `stderr` is hidden, except when replaying the final counterexample.
 
-This does not work without process isolation. We must also leave out `abort_on_error=1` when we use sanitizers, since their reports would look like the abort we expected.
+There are a few things to keep in mind:
+
+- `SIGABRT` tells us that the operation noticed the misuse. `SIGSEGV` may as well mean that it went out of bounds.
+- `SIGALRM` cannot be expected, since it is how a trial times out.
+- Sanitizers turn signals such as `SIGSEGV` into a report of their own. We must also leave out `abort_on_error=1`, since their reports would look like an abort we expected.
+- This does not work without process isolation.
 
 ## Configuration
 

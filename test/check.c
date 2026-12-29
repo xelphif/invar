@@ -248,13 +248,13 @@ UNIT_TEST(draw_edges) {
 }
 
 /*
- * expected aborts
+ * expected signals
  */
 
 INVAR_PROPERTY(expected) {
   invar_draw_u8(ctx);
 
-  invar_expect_abort(ctx);
+  invar_expect(ctx, SIGABRT);
   abort();
 }
 
@@ -264,7 +264,7 @@ INVAR_PROPERTY(expected_mostly) {
   uint8_t a = invar_draw_u8(ctx);
   invar_note(ctx, "a = %d", a);
 
-  invar_expect_abort(ctx);
+  invar_expect(ctx, SIGABRT);
   if (a != 200) abort();
 
   return true;
@@ -273,18 +273,18 @@ INVAR_PROPERTY(expected_mostly) {
 INVAR_PROPERTY(expected_late) {
   if (invar_draw_u8(ctx) > 5) abort();
 
-  invar_expect_abort(ctx);
+  invar_expect(ctx, SIGABRT);
   abort();
 }
 
 INVAR_PROPERTY(expected_other) {
-  invar_expect_abort(ctx);
+  invar_expect(ctx, SIGABRT);
   raise(SIGTERM);
 
   return true;
 }
 
-UNIT_TEST(expect_abort) {
+UNIT_TEST(expect) {
   char out[REPORT_LEN];
 
   UNIT_CHECK(REPORT(out, expected) == OK);
@@ -294,16 +294,16 @@ UNIT_TEST(expect_abort) {
   CHECK_SHOWS(out, "signal!: Aborted");
 
   UNIT_CHECK(REPORT(out, expected_other) == FAIL);
-  CHECK_SHOWS(out, "signal!: Terminated");
+  CHECK_SHOWS(out, "expected!: Aborted\n     signal!: Terminated");
 
   return true;
 }
 
-UNIT_TEST(expect_abort_returned) {
+UNIT_TEST(expect_returned) {
   char out[REPORT_LEN];
 
   UNIT_CHECK(REPORT(out, expected_mostly, .trials = 5000) == FAIL);
-  CHECK_SHOWS(out, "abort!: expected, but the predicate returned");
+  CHECK_SHOWS(out, "expected!: Aborted, but the predicate returned");
   CHECK_SHOWS(out, "a = 200\n");
 
   return true;
@@ -313,12 +313,12 @@ INVAR_PROPERTY(expected_overrun) {
   invar_draw_u8(ctx);
   invar_draw_u8(ctx);
 
-  invar_expect_abort(ctx);
+  invar_expect(ctx, SIGABRT);
   abort();
 }
 
 /* Running out of tape still discards the trial. */
-UNIT_TEST(expect_abort_skip) {
+UNIT_TEST(expect_skip) {
   char out[REPORT_LEN];
 
   UNIT_CHECK(REPORT(out, expected_overrun, .capacity = 1) == SKIP);
@@ -328,13 +328,13 @@ UNIT_TEST(expect_abort_skip) {
 }
 
 INVAR_PROPERTY(expected_never) {
-  invar_expect_abort(ctx);
+  invar_expect(ctx, SIGABRT);
 
   return true;
 }
 
 /* Without a child, stderr is ours and must be given back. */
-UNIT_TEST(expect_abort_unmute) {
+UNIT_TEST(expect_unmute) {
   char        out[REPORT_LEN];
   struct stat a, b;
 
@@ -468,6 +468,33 @@ UNIT_TEST(check_expression) {
   return true;
 }
 
+INVAR_PROPERTY(expected_term) {
+  invar_expect(ctx, SIGTERM);
+  raise(SIGTERM);
+
+  return true;
+}
+
+INVAR_PROPERTY(expected_alarm) {
+  invar_expect(ctx, SIGALRM);
+  spin(NULL);
+
+  return true;
+}
+
+UNIT_TEST(expect_signal) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, expected_term) == OK);
+
+  // refused before it is expected, so it fails right away
+  UNIT_CHECK(REPORT(out, expected_alarm) == FAIL);
+  CHECK_SHOWS(out, "signal!: Aborted");
+  CHECK_HIDES(out, "expected!");
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -481,15 +508,16 @@ struct utest tests[] = {
     UNIT(config_capacity),
     UNIT(check_ignored_signals),
     UNIT(draw_edges),
-    UNIT(expect_abort),
-    UNIT(expect_abort_returned),
-    UNIT(expect_abort_skip),
-    UNIT(expect_abort_unmute),
+    UNIT(expect),
+    UNIT(expect_returned),
+    UNIT(expect_skip),
+    UNIT(expect_unmute),
     UNIT(shrink_length),
     UNIT(shrink_duplicates),
     UNIT(shrink_order),
     UNIT(alloc_zeroed),
     UNIT(check_expression),
+    UNIT(expect_signal),
     {0},
 };
 
