@@ -72,7 +72,7 @@ INVAR_PROPERTY(must_exit) {
 
 INVAR_PROPERTY(must_be_flaky) {
   unsigned char b;
-  getrandom(&b, 1, 0);
+  if (getrandom(&b, 1, 0) != 1) abort();
   return b & 1;
 }
 
