@@ -685,6 +685,64 @@ UNIT_TEST(float_bounds) {
   return true;
 }
 
+static size_t draw_length(struct invar_context *ctx, size_t max) {
+  size_t n = 0;
+  while (invar_draw_more(ctx, n, max))
+    n++;
+
+  return n;
+}
+
+UNIT_TEST(more_uniform) {
+  uint64_t             w[16];
+  struct tape          t = tinit(16, w);
+  struct invar_context c = {.t = &t};
+
+  int lengths[11] = {0};
+
+  for (int i = 0; i < 11000; i++) {
+    tseed(&t, i);
+    size_t n = draw_length(&c, 10);
+    UNIT_CHECK(n <= 10);
+    lengths[n]++;
+  }
+
+  for (int n = 0; n <= 10; n++)
+    UNIT_CHECK(lengths[n] > 850 && lengths[n] < 1150, "%d", lengths[n]);
+
+  // a loaded tape can not exceed the maximum either
+  const uint64_t ones[] = {1, 1, 1, 1};
+  tload(&t, ones, 4);
+  UNIT_CHECK(draw_length(&c, 3) == 3);
+  UNIT_CHECK(!t.overrun);
+
+  UNIT_CHECK(draw_length(&c, 0) == 0);
+
+  return true;
+}
+
+/* An element in the middle can be removed, unlike with a length drawn first. */
+INVAR_PROPERTY(more_middle) {
+  int first = 0, last = 0;
+
+  for (size_t i = 0; invar_draw_more(ctx, i, 50); i++) {
+    last = invar_draw_u8(ctx);
+    if (i == 0) first = last;
+    invar_note(ctx, "%d", last);
+  }
+
+  return first <= 100 || last <= 200 || first == last;
+}
+
+UNIT_TEST(more_shrinks) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, more_middle) == FAIL);
+  CHECK_SHOWS(out, "     |  101\n     |  201\n     rerun");
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -713,6 +771,8 @@ struct utest tests[] = {
     UNIT(draw_signed_edges),
     UNIT(float_shrinks),
     UNIT(float_bounds),
+    UNIT(more_uniform),
+    UNIT(more_shrinks),
     {0},
 };
 

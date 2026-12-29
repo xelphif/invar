@@ -178,6 +178,7 @@ Predicates and generators draw their data from the following:
 | `invar_draw_range(ctx, min, max)` | an integer in `[min, max]` |
 | `invar_draw_float(ctx, min, max)` | a finite `double` in `[min, max]` |
 | `invar_draw_bool(ctx)` | a boolean |
+| `invar_draw_more(ctx, i, max)` | whether to add another element after the first `i`, up to `max` |
 | `invar_draw_bernoulli(ctx, p)` | `true` with a probability of `p` percent, where 0 and 100 are certain |
 
 Wide ranges favor their ends. Each end of a range with more than 64 values is drawn about once every 16 times, since that is where off-by-one errors and overflows are found. Narrow ranges are uniform, so picking an operation from a table does not favor the first and the last.

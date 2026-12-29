@@ -445,6 +445,15 @@ bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p) {
   return tchoose(ctx->t, uniform(ctx->t, 99) < p, 1);
 }
 
+/* A length is uniform if, out of the n lengths that remain, we stop at this one
+ * with a probability of 1/n. */
+bool invar_draw_more(struct invar_context *ctx, size_t i, size_t max) {
+  struct tape *t    = ctx->t;
+  bool         more = i < max && uniform(t, max - i) != 0;
+
+  return tchoose(t, more, i < max);
+}
+
 /* The words of a range that holds both signs are 0 to max, followed by -1 to
  * min. Within each half a larger word is further from zero, which is what the
  * binary search of the shrinker relies on. */

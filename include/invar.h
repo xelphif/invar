@@ -136,6 +136,15 @@ int64_t invar_draw_i64(struct invar_context *ctx);
 /* Weighted coin flip, p should be a value between 0-100, aborts otherwise. */
 bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p);
 
+/* Whether to add another element to a structure that holds `i` of them, never
+ * exceeding `max`. Every length is equally likely, and since each element comes
+ * with a draw of its own, the shrinker can remove any of them.
+ *
+ *   for (size_t i = 0; invar_draw_more(ctx, i, 100); i++)
+ *     push(stack, invar_draw_u8(ctx));
+ */
+bool invar_draw_more(struct invar_context *ctx, size_t i, size_t max);
+
 /* Draw in [min, max]. Shrinks towards zero, or towards the bound closest to it
  * if zero is not in range. Aborts if min > max. */
 int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max);
