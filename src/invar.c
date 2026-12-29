@@ -896,7 +896,9 @@ static bool sort(struct shrinker *s) {
   return sorted;
 }
 
-static bool (*passes[])(struct shrinker *) = {delete, zero, reduce, sort, NULL};
+static bool (*const passes[])(struct shrinker *) = {delete, zero, reduce, sort};
+
+#define PASSES (sizeof(passes) / sizeof(*passes))
 
 static void shrink(struct trial *tr, struct result base) {
   struct tape *t = &tr->shm->t;
@@ -912,12 +914,9 @@ static void shrink(struct trial *tr, struct result base) {
   };
   tload(&s.best, t->w, t->len);
 
-  bool shrunk;
-  do {
-    shrunk = false;
-    for (int i = 0; passes[i]; i++)
-      shrunk |= passes[i](&s);
-  } while (shrunk);
+  // We are done once every pass in a row came up empty.
+  for (size_t i = 0, idle = 0; idle < PASSES; i = (i + 1) % PASSES)
+    idle = passes[i](&s) ? 0 : idle + 1;
 
   tload(t, s.best.w, s.best.len);
   free(w);
