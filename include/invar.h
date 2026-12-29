@@ -128,6 +128,11 @@ uint32_t invar_draw_u32(struct invar_context *ctx);
 uint64_t invar_draw_u64(struct invar_context *ctx);
 bool     invar_draw_bool(struct invar_context *ctx);
 
+int8_t  invar_draw_i8(struct invar_context *ctx);
+int16_t invar_draw_i16(struct invar_context *ctx);
+int32_t invar_draw_i32(struct invar_context *ctx);
+int64_t invar_draw_i64(struct invar_context *ctx);
+
 /* Weighted coin flip, p should be a value between 0-100, aborts otherwise. */
 bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p);
 

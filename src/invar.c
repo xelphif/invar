@@ -462,6 +462,19 @@ int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max) {
   return w <= (uint64_t)max ? w : (uint64_t)max - w;
 }
 
+int8_t invar_draw_i8(struct invar_context *ctx) {
+  return invar_draw_range(ctx, INT8_MIN, INT8_MAX);
+}
+int16_t invar_draw_i16(struct invar_context *ctx) {
+  return invar_draw_range(ctx, INT16_MIN, INT16_MAX);
+}
+int32_t invar_draw_i32(struct invar_context *ctx) {
+  return invar_draw_range(ctx, INT32_MIN, INT32_MAX);
+}
+int64_t invar_draw_i64(struct invar_context *ctx) {
+  return invar_draw_range(ctx, INT64_MIN, INT64_MAX);
+}
+
 /* Record 'note' calls into notes buffer in shared memory, which display
  * counterexamples after shrinking. */
 [[gnu::format(printf, 2, 3)]]

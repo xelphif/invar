@@ -574,6 +574,36 @@ UNIT_TEST(range_words) {
   return true;
 }
 
+/* Full ranges reach their limits, where negating or adding overflows. */
+UNIT_TEST(draw_signed_edges) {
+  uint64_t             w[1];
+  struct tape          t = tinit(1, w);
+  struct invar_context c = {.t = &t};
+
+  int min = 0, max = 0, zero = 0, negative = 0;
+
+  for (int i = 0; i < 16000; i++) {
+    tseed(&t, i);
+    int64_t x = invar_draw_i64(&c);
+
+    min += x == INT64_MIN;
+    max += x == INT64_MAX;
+    zero += x == 0;
+    negative += x < 0;
+
+    tseed(&t, i);
+    invar_draw_i8(&c);
+    UNIT_CHECK(t.w[0] <= UINT8_MAX);
+  }
+
+  UNIT_CHECK(min > 850 && min < 1150, "%d", min);
+  UNIT_CHECK(max > 850 && max < 1150, "%d", max);
+  UNIT_CHECK(zero > 850 && zero < 1150, "%d", zero);
+  UNIT_CHECK(negative > 7000 && negative < 9000, "%d", negative);
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -599,6 +629,7 @@ struct utest tests[] = {
     UNIT(expect_signal),
     UNIT(range_shrinks_to_zero),
     UNIT(range_words),
+    UNIT(draw_signed_edges),
     {0},
 };
 
