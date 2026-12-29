@@ -469,18 +469,19 @@ static size_t shmsize(size_t capacity) {
   return sizeof(struct shared) + sizeof(uint64_t) * capacity;
 }
 
-/* Initialize shared memory region. */
-static void *shminit(size_t capacity) {
-
-  char *shm = mmap(NULL, shmsize(capacity), PROT_READ | PROT_WRITE,
-                   MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+/* Map shared memory region, and set up the tape to record into it. */
+static struct shared *shminit(size_t capacity) {
+  struct shared *shm = mmap(NULL, shmsize(capacity), PROT_READ | PROT_WRITE,
+                            MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 
   if (shm == MAP_FAILED) die("failed to map shared memory region");
+
+  shm->t = tinit(capacity, shm->w);
 
   return shm;
 }
 
-static void shmfree(void *shm, size_t capacity) {
+static void shmfree(struct shared *shm, size_t capacity) {
   if (munmap(shm, shmsize(capacity)))
     die("failed to unmap shared memory region");
 }
@@ -492,8 +493,8 @@ static void shmfree(void *shm, size_t capacity) {
 /* Trial data */
 struct trial {
   struct shared *shm;
-  struct notes  *n;
-  uint64_t       first;
+  struct notes  *n;     // where to record notes, NULL to drop them
+  uint64_t       first; // first iteration to run
 
   const struct invar_property *prop;
 };
@@ -1020,6 +1021,7 @@ static enum verdict check(const struct options        *opts,
                           const struct printer        *pr) {
 
   struct shared *shm = shminit(prop->cfg.capacity);
+  struct tape   *t   = &shm->t;
 
   struct trial tr = {
       .prop = prop,
@@ -1027,10 +1029,6 @@ static enum verdict check(const struct options        *opts,
 
       .first = opts->first,
   };
-
-  struct tape *t = &tr.shm->t;
-
-  *t = tinit(prop->cfg.capacity, shm->w);
 
   struct result base;
   if (opts->w) {
