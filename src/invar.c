@@ -436,10 +436,8 @@ void invar_note(struct invar_context *ctx, const char *fmt, ...) {
  * process.
  */
 struct result {
-  /* Exit statuses for trials to be stored in a result. FAIL and OK must stay
-   * at their indexes of 0 and 1 respectively in order to preserve boolean
-   * indexing.
-   */
+  /* Verdict of a run. FAIL must be first, since it is what remains when a child
+   * dies before the predicate returns. */
   enum verdict { FAIL, OK, SKIP, ERR } v;
 
   /* Describes process endings. `PENDING` must be first as it represents the
@@ -566,7 +564,9 @@ static struct result execute(trial_fn fn, struct trial *tr) {
   return *r;
 }
 
-static bool attempt(struct trial *tr) {
+/* Run the predicate over the tape, which is either being recorded or replayed.
+ * A trial that overruns the tape is discarded and reported as SKIP. */
+static enum verdict attempt(struct trial *tr) {
   const struct invar_property *prop = tr->prop;
 
   struct invar_context ctx = {
@@ -583,25 +583,9 @@ static bool attempt(struct trial *tr) {
 
   alarm(0);
 
-  return ok;
-}
+  if (tr->shm->t.overrun) return SKIP;
 
-/* Run a single trial at iteration `i`. A trial that overruns the tape is
- * discarded and reported as SKIP. */
-static enum verdict step(struct trial *tr, uint64_t i) {
-  const struct invar_property *prop = tr->prop;
-  struct tape                 *t    = &tr->shm->t;
-  struct result               *r    = &tr->shm->r;
-
-  // Record iteration before execution for crash reporting.
-  r->iter = i;
-  tseed(t, mix(prop->cfg.seed, i));
-
-  bool ok = attempt(tr);
-
-  if (t->overrun) return SKIP;
-
-  return ok;
+  return ok ? OK : FAIL;
 }
 
 /* Run predicate based on seed and iterations, returning on first failure for
@@ -612,7 +596,11 @@ static enum verdict run(struct trial *tr) {
 
   int passed = 0;
   for (uint64_t i = tr->first; passed < prop->cfg.trials; i++) {
-    enum verdict v = step(tr, i);
+    // Record iteration before execution for crash reporting.
+    r->iter = i;
+    tseed(&tr->shm->t, mix(prop->cfg.seed, i));
+
+    enum verdict v = attempt(tr);
 
     // If we discard too many trials, we give up on the property.
     if (v == SKIP && ++r->skipped == prop->cfg.trials) return SKIP;
@@ -624,13 +612,9 @@ static enum verdict run(struct trial *tr) {
 }
 
 static enum verdict replay(struct trial *tr) {
-  struct tape *t = &tr->shm->t;
+  trewind(&tr->shm->t);
 
-  trewind(t);
-
-  bool ok = attempt(tr);
-
-  return t->overrun ? SKIP : ok;
+  return attempt(tr);
 }
 
 /* Replay tape and record `note` statements to buffer. */
@@ -864,8 +848,8 @@ static void phead(const struct printer *pr, const char *name, uint64_t seed,
 
 static void pnotes(const struct printer *pr, const struct notes *n) {
 
-  // Only the first len bytes hold complete lines. A predicate that crashes while
-  // formatting a note leaves part of it behind them.
+  // Only the first len bytes hold complete lines. A predicate that crashes
+  // while formatting a note leaves part of it behind them.
   const char *p = n->buf, *end = n->buf + n->len;
   while (p < end) {
     const char *q = strchr(p, '\n');
@@ -1057,8 +1041,9 @@ static enum verdict check(const struct options        *opts,
     tload(t, opts->w, opts->len);
     base = execute(replay, &tr);
 
-    // Drop any words that were not consumed. Otherwise, each replay looks like it
-    // consumed less than what was recorded, which we take as a sign of flakiness.
+    // Drop any words that were not consumed. Otherwise, each replay looks like
+    // it consumed less than what was recorded, which we take as a sign of
+    // flakiness.
     t->len = t->off;
   } else
     base = execute(run, &tr);
