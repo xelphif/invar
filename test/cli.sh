@@ -122,6 +122,15 @@ expect 2 "$B/bst" -t 0
 expect 2 "$B/bst" -t 300abc
 expect 2 "$B/bst" -r 0
 expect 2 "$B/bst" -r abc
+expect 0 "$B/bst" -r 3 insert_find
+expect 2 "$B/bst" --unknown
+expect 2 "$B/bst" insert_find --load="AAAAAAAAAAA=" -s 0x10
+expect 2 "$B/bst" insert_find --load="AAAA"
+shows "bad base64 string" "$B/bst" insert_find --load="AAAAAAAAAAAAAAAA"
+
+# without a child, an abort is ours
+expect 0 "$B/bst" --no-fork
+expect 134 sh -c "exec $B/failures --no-fork must_abort"
 
 # version
 expect 0 "$B/bst" --help

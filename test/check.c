@@ -963,6 +963,163 @@ UNIT_TEST(expect_cleanup) {
   return true;
 }
 
+/*
+ * odds and ends
+ */
+
+INVAR_PROPERTY(talkative) {
+  for (int i = 0; i < 1000; i++)
+    invar_note(ctx, "line %d", i);
+
+  return false;
+}
+
+/* Lines that do not fit are left out as a whole. */
+UNIT_TEST(notes_truncated) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, talkative) == FAIL);
+  CHECK_SHOWS(out, "     |  line 0\n");
+  CHECK_SHOWS(out, "     |  ...\n     rerun");
+  CHECK_HIDES(out, "line 999");
+
+  const char *last = strstr(out, "     |  ...");
+  UNIT_CHECK(last[-1] == '\n');
+
+  return true;
+}
+
+/* A line that fits exactly is kept, and one that is a byte longer is not. */
+UNIT_TEST(notes_limit) {
+  struct notes         n;
+  struct invar_context c = {.n = &n};
+
+  nclear(&n);
+  invar_note(&c, "%*s", NOTES_LEN - 2, "");
+  UNIT_CHECK(!n.truncated);
+  UNIT_CHECK(n.len == NOTES_LEN - 1);
+  UNIT_CHECK(n.buf[n.len] == '\0');
+
+  nclear(&n);
+  invar_note(&c, "%*s", NOTES_LEN - 1, "");
+  UNIT_CHECK(n.truncated);
+  UNIT_CHECK(n.len == 0);
+  UNIT_CHECK(n.buf[0] == '\0');
+
+  return true;
+}
+
+UNIT_TEST(check_load_exhausted) {
+  char     out[REPORT_LEN];
+  uint64_t w[] = {9, 9};
+
+  UNIT_CHECK(report(out, (struct invar_property)INVAR_PROP(draws),
+                    (struct options){.w = w, .len = 2}) == SKIP);
+  CHECK_SHOWS(out, "tape: loaded, exhausted at word 2");
+
+  return true;
+}
+
+/* The command line outranks the table, which outranks the specification. */
+UNIT_TEST(config_precedence) {
+  struct invar_config   spec = {.trials = 5, .timeout = 6, .seed = 7};
+  struct invar_property a    = INVAR_PROP(small, .trials = 8);
+  struct invar_property b    = INVAR_PROP(small, .seed = 9);
+  struct options        o    = {.env = {.replays = 3}};
+
+  struct invar_config c = resolve(&a, spec, &o, 100);
+  UNIT_CHECK(c.trials == 8);
+  UNIT_CHECK(c.timeout == 6);
+  UNIT_CHECK(c.replays == 3);
+  UNIT_CHECK(c.capacity == TAPE_DEFAULT_CAP);
+  UNIT_CHECK(c.seed == (100 ^ hash("small")));
+
+  UNIT_CHECK(resolve(&b, spec, &o, 100).seed == 9);
+
+  // -s only outranks a pinned seed if it was meant for this property
+  o.env.seed = 11;
+  UNIT_CHECK(resolve(&b, spec, &o, 11).seed == 9);
+  o.single = true;
+  UNIT_CHECK(resolve(&b, spec, &o, 11).seed == 11);
+
+  return true;
+}
+
+/* Misuse of the interface is an abort, which a property reports as such. */
+INVAR_PROPERTY(bad_range) {
+  invar_draw_range(ctx, 1, 0);
+  return true;
+}
+
+INVAR_PROPERTY(bad_float) {
+  invar_draw_float(ctx, 0, INFINITY);
+  return true;
+}
+
+INVAR_PROPERTY(bad_coin) {
+  invar_draw_bernoulli(ctx, 101);
+  return true;
+}
+
+UNIT_TEST(misuse_aborts) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, bad_range) == FAIL);
+  CHECK_SHOWS(out, "signal!: Aborted");
+  UNIT_CHECK(REPORT(out, bad_float) == FAIL);
+  CHECK_SHOWS(out, "signal!: Aborted");
+  UNIT_CHECK(REPORT(out, bad_coin) == FAIL);
+  CHECK_SHOWS(out, "signal!: Aborted");
+
+  return true;
+}
+
+/* Words are clamped to the type that they are drawn as. */
+UNIT_TEST(draw_types) {
+  uint64_t             w[1], big = UINT64_MAX;
+  struct tape          t = tinit(1, w);
+  struct invar_context c = {.t = &t};
+
+#define LAST(draw) (tload(&t, &big, 1), draw(&c))
+  UNIT_CHECK(LAST(invar_draw_u8) == UINT8_MAX);
+  UNIT_CHECK(LAST(invar_draw_u16) == UINT16_MAX);
+  UNIT_CHECK(LAST(invar_draw_u32) == UINT32_MAX);
+  UNIT_CHECK(LAST(invar_draw_u64) == UINT64_MAX);
+  UNIT_CHECK(LAST(invar_draw_i8) == INT8_MIN);
+  UNIT_CHECK(LAST(invar_draw_i16) == INT16_MIN);
+  UNIT_CHECK(LAST(invar_draw_i32) == INT32_MIN);
+  UNIT_CHECK(LAST(invar_draw_i64) == INT64_MIN);
+#undef LAST
+
+  return true;
+}
+
+/* Encoding and decoding are inverses, and malformed input is refused. */
+UNIT_TEST(base64_round_trip) {
+  uint64_t in[7] = {0}, out[8];
+  char     str[128];
+  size_t   len;
+
+  for (size_t n = 0; n <= 7; n++) {
+    for (size_t i = 0; i < n; i++)
+      in[i] = mix(n, i);
+
+    UNIT_CHECK(b64enc(str, in, n) == b64size(n));
+    UNIT_CHECK(b64words(strlen(str)) >= n);
+    UNIT_CHECK(b64dec(str, strlen(str), out, &len));
+    UNIT_CHECK(len == n);
+    UNIT_CHECK(!memcmp(in, out, n * sizeof(uint64_t)));
+  }
+
+  UNIT_CHECK(b64dec("+/+/+/+/+/8=", 12, out, &len) && len == 1);
+  UNIT_CHECK(!b64dec("AAAAAAAAAAA", 11, out, &len));
+  UNIT_CHECK(!b64dec("AAAAAAAAAA==", 12, out, &len));
+  UNIT_CHECK(!b64dec("AAAA*AAAAAA=", 12, out, &len));
+  UNIT_CHECK(!b64dec("AAA=AAAAAAA=", 12, out, &len));
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -1001,6 +1158,13 @@ struct utest tests[] = {
     UNIT(err_together),
     UNIT(err_among_signals),
     UNIT(expect_cleanup),
+    UNIT(notes_truncated),
+    UNIT(notes_limit),
+    UNIT(check_load_exhausted),
+    UNIT(config_precedence),
+    UNIT(misuse_aborts),
+    UNIT(draw_types),
+    UNIT(base64_round_trip),
     {0},
 };
 
