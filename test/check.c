@@ -5,8 +5,6 @@
  * SPDX-License-Identifier: MIT
  */
 
-#include <signal.h>
-
 #include "invar.c"
 #include "unit.h"
 
@@ -195,6 +193,24 @@ UNIT_TEST(config_capacity) {
   return true;
 }
 
+INVAR_PROPERTY(hangs) {
+  spin(NULL);
+
+  return true;
+}
+
+UNIT_TEST(check_ignored_signals) {
+  char out[REPORT_LEN];
+
+  signal(SIGCHLD, SIG_IGN);
+  signal(SIGALRM, SIG_IGN);
+
+  UNIT_CHECK(REPORT(out, hangs, .timeout = 1, .replays = -1) == FAIL);
+  CHECK_SHOWS(out, "signal!: Alarm clock");
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -206,6 +222,7 @@ struct utest tests[] = {
     UNIT(check_timeout),
     UNIT(check_load_longer),
     UNIT(config_capacity),
+    UNIT(check_ignored_signals),
     {0},
 };
 

@@ -18,6 +18,7 @@
 #include <getopt.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -505,6 +506,11 @@ typedef enum verdict (*trial_fn)(struct trial *);
 static void isolate(trial_fn fn, struct trial *tr) {
 
   struct result *r = &tr->shm->r;
+
+  // Both are inherited from whoever started us. Ignoring SIGCHLD makes waitpid
+  // fail, and ignoring SIGALRM disables timeouts.
+  signal(SIGCHLD, SIG_DFL);
+  signal(SIGALRM, SIG_DFL);
 
   fflush(stdout);
   pid_t cpid = fork();
