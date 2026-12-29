@@ -204,7 +204,7 @@ Drawing the length first works as well, but the shrinker is then unable to remov
 
 In order for the harness to shrink and reproduce our failures, we must take care that our predicates and generators adhere to the following:
 
-- **They are deterministic.** All randomness must come from `ctx`. Before shrinking, the harness replays a failure to test this, and reports the property as flaky without shrinking it if the outcome changes.
+- **They are deterministic.** All randomness must come from `ctx`, and each draw should be a statement of its own. C does not specify the order in which arguments and initializers are evaluated, so `f(draw(ctx), draw(ctx))` may differ between compilers. Before shrinking, the harness replays a failure to test this, and reports the property as flaky without shrinking it if the outcome changes.
 - **Zero is the simplest choice.** The shrinker lowers draws towards zero, and a tape that has run out returns only zeroes. A draw of zero should therefore terminate a structure (e.g. a list stops adding elements or a tree stops branching), otherwise a generator may never halt.
 - **Smaller draws yield simpler values.** The shrinker lowers a word with a binary search, which works best when a failure at some value implies a failure at every larger one. Signed draws shrink towards zero, and prefer a positive integer over a negative one. Floats prefer whole numbers as well.
 

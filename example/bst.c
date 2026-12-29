@@ -117,53 +117,33 @@ INVAR_GENERATOR(struct bst *, genbst) {
 
   invar_defer(ctx, tfree, tree);
 
-  while (invar_draw_bernoulli(ctx, 80)) {
+  for (size_t i = 0; invar_draw_more(ctx, i, 30); i++)
     tree->root = insert(tree->root, invar_draw_range(ctx, 0, 20));
-  }
 
   return tree;
 }
 
-enum op {
-  INSERT,
-  DELETE,
-  OP_LEN,
-};
-
-typedef struct node *(*treeop_fn)(struct node *, int);
-
-static treeop_fn treeops[] = {
-    [INSERT] = insert,
-    [DELETE] = delete,
-};
-
-static const char *opstr(treeop_fn fn) {
-  return fn == insert ? "insert" : "delete";
-}
-
-struct operation {
-  treeop_fn fn;
-  int       k;
-};
-
 #define MAX_OPS 100
 
-/* Construct a list of operation, key pairs. Array is sentinel terminated. */
-INVAR_GENERATOR(struct operation *, genbstop, uint64_t p) {
-  size_t            len = MAX_OPS;
-  struct operation *out = malloc(sizeof(struct operation) * (len + 1));
-  invar_defer(ctx, NULL, out);
+struct operation {
+  enum { INSERT, DELETE } op;
+  int k;
+};
 
-  size_t i = 0;
-  while (i < len && invar_draw_bernoulli(ctx, p)) {
-    out[i].fn = treeops[invar_draw_range(ctx, 0, OP_LEN - 1)];
-    out[i].k  = invar_draw_range(ctx, 0, 20);
-    i++;
-  }
+/* Draw a single operation and the key it applies to. */
+INVAR_GENERATOR(struct operation, genop) {
+  struct operation o;
+  o.op = invar_draw_bool(ctx) ? DELETE : INSERT;
+  o.k  = invar_draw_range(ctx, 0, 20);
 
-  out[i] = (struct operation){0};
+  return o;
+}
 
-  return out;
+/* Apply an operation to the tree, returning its new root. */
+static struct node *apply(struct invar_context *ctx, struct node *t,
+                          struct operation o) {
+  invar_note(ctx, "%s %d", o.op == INSERT ? "insert" : "delete", o.k);
+  return o.op == INSERT ? insert(t, o.k) : delete(t, o.k);
 }
 
 /*
@@ -227,12 +207,8 @@ INVAR_PROPERTY(ops_valid) {
   t->root       = NULL;
   invar_defer(ctx, tfree, t);
 
-  struct operation *seq = genbstop(ctx, 90);
-
-  for (struct operation *op = seq; op->fn; op++) {
-    t->root = op->fn(t->root, op->k);
-    invar_note(ctx, "%s %d", opstr(op->fn), op->k);
-  }
+  for (size_t i = 0; invar_draw_more(ctx, i, MAX_OPS); i++)
+    t->root = apply(ctx, t->root, genop(ctx));
 
   int    A[21];
   size_t len = to_array(t->root, A);
@@ -253,14 +229,10 @@ INVAR_PROPERTY(model_valid) {
 
   bool model[21] = {0};
 
-  struct operation *seq = genbstop(ctx, 90);
-
-  for (struct operation *op = seq; op->fn; op++) {
-    t->root = op->fn(t->root, op->k);
-
-    model[op->k] = op->fn == insert;
-
-    invar_note(ctx, "%s %d", opstr(op->fn), op->k);
+  for (size_t i = 0; invar_draw_more(ctx, i, MAX_OPS); i++) {
+    struct operation o = genop(ctx);
+    t->root            = apply(ctx, t->root, o);
+    model[o.k]         = o.op == INSERT;
   }
 
   size_t mcount = 0;
