@@ -836,31 +836,41 @@ static bool zero(struct shrinker *s) {
   return zeroed;
 }
 
-/* Attempt to reduce words via a binary search which finds the smallest
- * failing word at a local minimum. */
+/* Attempt to lower words `i` and `j` to the same value, via a binary search for
+ * the smallest one that still fails. If failures are not monotonic in these
+ * words, this finds a local minimum: the value below it does not fail. */
+static bool lower(struct shrinker *s, size_t i, size_t j) {
+  bool     lowered = false;
+  uint64_t lo = 0, hi = s->best.w[i];
+
+  // An accepted candidate may have been trimmed to less than j words.
+  while (lo < hi && j < s->best.len) {
+    uint64_t     mid = lo + (hi - lo) / 2;
+    struct tape *c   = candidate(s);
+    c->w[i] = c->w[j] = mid;
+
+    if (consider(s)) {
+      hi      = mid;
+      lowered = true;
+    } else
+      lo = mid + 1;
+  }
+
+  return lowered;
+}
+
+/* Attempt to lower each word, on its own and along with each word equal to it.
+ * The latter is for failures that need the same value twice, such as a
+ * duplicate key. Most words are a 0 or a 1, so those are not worth pairing. */
 static bool reduce(struct shrinker *s) {
-  struct tape *best    = &s->best;
-  bool         reduced = false;
+  const struct tape *best    = &s->best;
+  bool               reduced = false;
 
   for (size_t i = 0; i < best->len; i++) {
-    if (best->w[i] == 0) continue;
+    reduced |= lower(s, i, i);
 
-    uint64_t hi = best->w[i];
-
-    // binary search for the smallest value of this word that still reproduces
-    // the failure. If failures aren't monotonic in this word, this finds a
-    // local minimum: the value below it doesn't reproduce
-    uint64_t lo = 1;
-    while (lo < hi) {
-      uint64_t mid = lo + (hi - lo) / 2;
-
-      tfill(candidate(s), i, mid, 1);
-      if (consider(s)) {
-        hi      = mid;
-        reduced = true;
-      } else
-        lo = mid + 1;
-    }
+    for (size_t j = i + 1; j < best->len; j++)
+      if (best->w[i] > 1 && best->w[i] == best->w[j]) reduced |= lower(s, i, j);
   }
 
   return reduced;

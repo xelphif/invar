@@ -382,6 +382,31 @@ UNIT_TEST(shrink_length) {
   return true;
 }
 
+INVAR_PROPERTY(coins_unique) {
+  int v[100], n = 0;
+
+  while (n < 100 && invar_draw_bernoulli(ctx, 95)) {
+    v[n] = invar_draw_u8(ctx);
+    invar_note(ctx, "%d", v[n]);
+
+    for (int i = 0; i < n; i++)
+      if (v[i] > 10 && v[i] == v[n]) return false;
+
+    n++;
+  }
+
+  return true;
+}
+
+UNIT_TEST(shrink_duplicates) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, coins_unique) == FAIL);
+  CHECK_SHOWS(out, "     |  11\n     |  11\n     rerun");
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -400,6 +425,7 @@ struct utest tests[] = {
     UNIT(expect_abort_skip),
     UNIT(expect_abort_unmute),
     UNIT(shrink_length),
+    UNIT(shrink_duplicates),
     {0},
 };
 
