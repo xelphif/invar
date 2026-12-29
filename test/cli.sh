@@ -57,6 +57,9 @@ for bin in bst failures; do
   fi
 done
 
+# every failing example in a single run, as some of them take a while to shrink
+all=$("$B/failures" -s 0x1234 2>&1)
+
 # plain runs and pattern selection 
 
 expect 0 "$B/bst" -t 20
@@ -70,11 +73,11 @@ shows "seed: 0x0000000000000abc" "$B/bst" -t 5 -s 0xabc 'insert_*'
 hides "seed: 0x0000000000000000" "$B/bst" -t 5
 
 # A plain run starts at iteration 0 and never reports the -1 sentinel.
-shows "iteration 0" "$B/failures" -s 0x1234
-hides "iteration -1" "$B/failures" -s 0x1234
+shows "iteration 0" echo "$all"
+hides "iteration -1" echo "$all"
 
-shows "discards: 1000" "$B/failures" -s 0x1234
-shows "flaky" "$B/failures" -s 0x1234
+shows "discards: 1000" echo "$all"
+shows "flaky" echo "$all"
 
 # SEED:ITER 
 
@@ -130,8 +133,8 @@ shows "no properties match" "$B/failures" foobar*
 
 # process ending classification
 
-shows "signal!: Aborted" "$B/failures" -s 0x1234
-shows "exited!: predicate exited early with code 0" "$B/failures" -s 0x1234
+shows "signal!: Aborted" echo "$all"
+shows "exited!: predicate exited early with code 0" echo "$all"
 
 # single rerun
 
