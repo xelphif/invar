@@ -481,12 +481,26 @@ struct result {
    * initial state for run. */
   enum ending { PENDING, RETURNED, EXITED, SIGNALED } e;
   int code; // Exit or signal code depending on the value of `e`.
+};
 
+/* How far a run has come. It outlives the child, so that we know which
+ * iteration a crash belongs to. */
+struct progress {
   uint64_t iter;    // Index of the current iteration.
+  int      passed;  // Counts the amount of passing trials.
   int      skipped; // Counts the amount of discarded trials.
 };
 
-/* Whether two results have the same outcome, no matter the iteration. */
+/* Count a trial that did not fail, and move on to the next iteration. */
+static void advance(struct progress *p, enum verdict v) {
+  if (v == OK)
+    p->passed++;
+  else
+    p->skipped++;
+
+  p->iter++;
+}
+
 static bool resulteq(struct result a, struct result b) {
   return (a.v == b.v) && (a.e == b.e) && (a.code == b.code);
 }
@@ -496,9 +510,10 @@ static bool resulteq(struct result a, struct result b) {
  */
 
 struct shared {
-  struct result r;
-  struct notes  n;
-  struct tape   t;
+  struct result   r;
+  struct progress p;
+  struct notes    n;
+  struct tape     t;
 
   uint64_t w[];
 };
@@ -531,8 +546,7 @@ static void shmfree(struct shared *shm, size_t capacity) {
 /* Trial data */
 struct trial {
   struct shared *shm;
-  struct notes  *n;     // where to record notes, NULL to drop them
-  uint64_t       first; // first iteration to run
+  struct notes  *n; // where to record notes, NULL to drop them
 
   const struct invar_property *prop;
 };
@@ -623,24 +637,21 @@ static enum verdict attempt(struct trial *tr) {
   return ok ? OK : FAIL;
 }
 
-/* Run predicate based on seed and iterations, returning on first failure for
- * potential shrinking. */
+/* Run the remaining trials, returning on first failure for potential
+ * shrinking. If we discard too many of them, we give up on the property. */
 static enum verdict run(struct trial *tr) {
-  const struct invar_property *prop = tr->prop;
-  struct result               *r    = &tr->shm->r;
+  const struct invar_config *cfg = &tr->prop->cfg;
+  struct progress           *p   = &tr->shm->p;
 
-  int passed = 0;
-  for (uint64_t i = tr->first; passed < prop->cfg.trials; i++) {
-    // Record iteration before execution for crash reporting.
-    r->iter = i;
-    tseed(&tr->shm->t, mix(prop->cfg.seed, i));
+  while (p->passed < cfg->trials) {
+    if (p->skipped == cfg->trials) return SKIP;
+
+    tseed(&tr->shm->t, mix(cfg->seed, p->iter));
 
     enum verdict v = attempt(tr);
-
-    // If we discard too many trials, we give up on the property.
-    if (v == SKIP && ++r->skipped == prop->cfg.trials) return SKIP;
     if (v == FAIL) return FAIL;
-    if (v == OK) passed++;
+
+    advance(p, v);
   }
 
   return OK;
@@ -911,8 +922,9 @@ static void pdump(const struct tape *t) {
 static void pprop(const struct printer *pr, const struct invar_property *prop,
                   const struct result *r, const struct shared *shm,
                   bool flaky) {
-  const struct notes *n = &shm->n;
-  const struct tape  *t = &shm->t;
+  const struct notes    *n = &shm->n;
+  const struct tape     *t = &shm->t;
+  const struct progress *p = &shm->p;
 
   pstatus(pr, r->v, prop->name);
 
@@ -926,11 +938,11 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
   } else {
     if (r->v == FAIL)
       pdetail(pr, "seed", "0x%016" PRIx64 ", iteration %" PRIu64,
-              prop->cfg.seed, r->iter);
+              prop->cfg.seed, p->iter);
     else {
       pdetail(pr, "seed", "0x%016" PRIx64, prop->cfg.seed);
 
-      if (r->v == SKIP) pdetail(pr, "discards", "%d", r->skipped);
+      if (r->v == SKIP) pdetail(pr, "discards", "%d", p->skipped);
     }
   }
 
@@ -951,7 +963,7 @@ static void pprop(const struct printer *pr, const struct invar_property *prop,
   if (pr->o->single || r->v != FAIL) return;
 
   pdetail(pr, "rerun", "%s %s -s 0x%016" PRIx64 ":%" PRIu64, pr->cmd,
-          prop->name, prop->cfg.seed, r->iter);
+          prop->name, prop->cfg.seed, p->iter);
 }
 
 static void psum(const struct printer *pr, int tally[ERR + 1]) {
@@ -1057,11 +1069,11 @@ static enum verdict check(const struct options        *opts,
   struct shared *shm = shminit(prop->cfg.capacity);
   struct tape   *t   = &shm->t;
 
+  shm->p.iter = opts->first;
+
   struct trial tr = {
       .prop = prop,
       .shm  = shm,
-
-      .first = opts->first,
   };
 
   struct result base;
