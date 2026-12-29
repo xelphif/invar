@@ -792,6 +792,32 @@ UNIT_TEST(more_limits) {
   return true;
 }
 
+static bool op_one(struct invar_context *) { return true; }
+static bool op_two(struct invar_context *) { return false; }
+
+static bool (*const ops[])(struct invar_context *) = {op_one, op_two};
+
+/* Picks every element, including one that is a function to call. */
+INVAR_PROPERTY(picks) {
+  static const int primes[] = {2, 3, 5, 7};
+
+  int p = INVAR_PICK(primes);
+  invar_note(ctx, "p = %d", p);
+
+  INVAR_CHECK(p == 2 || p == 3 || p == 5 || p == 7);
+
+  return p != 7 || INVAR_PICK(ops)(ctx);
+}
+
+UNIT_TEST(pick_element) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, picks) == FAIL);
+  CHECK_SHOWS(out, "p = 7\n     rerun");
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -824,6 +850,7 @@ struct utest tests[] = {
     UNIT(more_shrinks),
     UNIT(more_grows),
     UNIT(more_limits),
+    UNIT(pick_element),
     {0},
 };
 

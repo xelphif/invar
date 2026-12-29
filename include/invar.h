@@ -156,6 +156,11 @@ int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max);
  * bound is not finite or if min > max. */
 double invar_draw_float(struct invar_context *ctx, double min, double max);
 
+/* Draw an element of an array, which must not be a pointer. Requires a `ctx`.
+ */
+#define INVAR_PICK(array) \
+  ((array)[invar_draw_range(ctx, 0, sizeof(array) / sizeof(*(array)) - 1)])
+
 /*
  * specification: full definition of the properties of an object.
  */

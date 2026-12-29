@@ -214,6 +214,7 @@ Notes are recorded only on the final replay of a counterexample, so `invar_note`
 
 | Name | Effect |
 | --- | --- |
+| `INVAR_PICK(array)` | draws an element of `array` |
 | `INVAR_CHECK(expr)` | fails the property if `expr` is false, and notes the expression |
 | `invar_alloc(ctx, size)` | allocates zeroed memory that is freed after the trial |
 
