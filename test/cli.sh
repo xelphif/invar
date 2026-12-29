@@ -139,7 +139,8 @@ expect 134 sh -c "exec $B/failures --no-fork must_abort"
 
 # version
 expect 0 "$B/bst" --help
-shows "invar $(sed -n 's/.*INVAR_VERSION "\(.*\)"/\1/p' include/invar.h)" "$B/bst" --help
+expect 0 "$B/bst" --version
+shows "invar $(sed -n 's/.*INVAR_VERSION "\(.*\)"/\1/p' include/invar.h)" "$B/bst" --version
 
 # globbing
 expect 2 "$B/failures" foobar*

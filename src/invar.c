@@ -1476,6 +1476,7 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
   fprintf(stream,
           "Usage: %s [OPTIONS] [PATTERN...]\n"
           "  -h | --help                 display this message\n"
+          "       --version              display the version of invar\n"
           "\n"
           "  -s | --seed <hex>[:<num>]   set seed for specification and\n"
           "                              optionally a specific iteration\n"
@@ -1488,9 +1489,7 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
           "                              cannot be combined with --seed and\n"
           "                              requires a single property name\n"
           "\n"
-          "       --no-fork              do not run in a child process\n"
-          "\n"
-          "invar " INVAR_VERSION "\n",
+          "       --no-fork              do not run in a child process\n",
           cmd);
 
   exit(code);
@@ -1517,7 +1516,7 @@ static bool uparse(const char *str, uint64_t *out, uintmax_t max,
 }
 
 /* Options without a short flag, which must not collide with a character. */
-enum { OPT_NOFORK = UCHAR_MAX + 1 };
+enum { OPT_NOFORK = UCHAR_MAX + 1, OPT_VERSION };
 
 static struct options parse(int argc, char *argv[]) {
 
@@ -1528,14 +1527,15 @@ static struct options parse(int argc, char *argv[]) {
   const char *tape = NULL;
 
   struct option long_options[] = {
-      {"seed",    required_argument, NULL, 's'       },
-      {"trials",  required_argument, NULL, 't'       },
-      {"replays", required_argument, NULL, 'r'       },
-      {"dump",    no_argument,       NULL, 'd'       },
-      {"load",    required_argument, NULL, 'l'       },
-      {"no-fork", no_argument,       NULL, OPT_NOFORK},
-      {"help",    no_argument,       NULL, 'h'       },
-      {NULL,      0,                 NULL, 0         },
+      {"seed",    required_argument, NULL, 's'        },
+      {"trials",  required_argument, NULL, 't'        },
+      {"replays", required_argument, NULL, 'r'        },
+      {"dump",    no_argument,       NULL, 'd'        },
+      {"load",    required_argument, NULL, 'l'        },
+      {"no-fork", no_argument,       NULL, OPT_NOFORK },
+      {"help",    no_argument,       NULL, 'h'        },
+      {"version", no_argument,       NULL, OPT_VERSION},
+      {NULL,      0,                 NULL, 0          },
   };
 
   while ((opt = getopt_long(argc, argv, "hs:t:r:dl:", long_options, NULL)) !=
@@ -1547,6 +1547,10 @@ static struct options parse(int argc, char *argv[]) {
 
     case 'h':
       usage(stdout, argv[0], 0, NULL);
+
+    case OPT_VERSION:
+      puts("invar " INVAR_VERSION);
+      exit(0);
 
     case 's':
       char delimiter = ':';

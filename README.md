@@ -133,6 +133,7 @@ $ ./spec 'vec_*'
 | `-l`, `--load <base64>` | run a property on a dumped choice sequence |
 | `--no-fork` | do not run in a child process |
 | `-h`, `--help` | display the help message |
+| `--version` | display the version of `invar` |
 
 Both `--dump` and `--load` require a single property name, and `--load` cannot be combined with `--seed`. If there is no tape to dump, the report on stderr explains why.
 
