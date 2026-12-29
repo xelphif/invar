@@ -1190,9 +1190,11 @@ static struct options parse(int argc, char *argv[]) {
           opts.env.seed == 0)
         usage(stderr, argv[0], 2, "invalid seed: %s", optarg);
 
+      // A repeated flag replaces the previous one, along with its iteration.
       char *rest = strchr(optarg, delimiter);
+      iter       = rest != NULL;
+      opts.first = 0;
       if (rest) {
-        iter = true;
         if (!uparse(rest + 1, &opts.first, UINT64_MAX, 0, 10))
           usage(stderr, argv[0], 2, "invalid iteration: %s", optarg);
       }

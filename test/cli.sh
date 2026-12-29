@@ -96,6 +96,9 @@ shows "a = 250" "$B/failures" must_fail_later -s 0x185c7f2cfe9f35cc:135
 expect 0 "$B/failures" must_fail_later -s 0x185c7f2cfe9f35cc:3
 shows "iteration 32" "$B/failures" cut_list -s 0xdeadbeef:32
 
+# the last seed wins, without the iteration of an earlier one
+shows "0x00000000deadbeef, iteration 1" "$B/failures" cut_list -s 0x1:5 -s 0xdeadbeef
+
 # invalid arguments 
 
 expect 2 "$B/bst" -s 0
