@@ -378,6 +378,14 @@ bool invar_draw_bool(struct invar_context *ctx) { return draw(ctx->t, 1); }
 /* Weighted coin flip, p should be a value between 0-100. */
 bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p) {
   if (p > 100) die("p should be a percentage value in the range [0, 100]");
+
+  // The outcome is certain, so there is nothing for a replay to choose. Running
+  // out of tape still returns false, as it does for any other draw.
+  if (p == 0 || p == 100) {
+    draw(ctx->t, 0);
+    return p == 100 && !ctx->t->overrun;
+  }
+
   return tchoose(ctx->t, uniform(ctx->t, 99) < p, 1);
 }
 

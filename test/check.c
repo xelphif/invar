@@ -88,11 +88,54 @@ UNIT_TEST(check_signal) {
   return true;
 }
 
+/*
+ * regressions
+ */
+
+/* Neither flip can go the other way, not even in a shrunken counterexample. */
+INVAR_PROPERTY(certain) {
+  uint8_t a     = invar_draw_u8(ctx);
+  bool    never = invar_draw_bernoulli(ctx, 0);
+  bool    sure  = invar_draw_bernoulli(ctx, 100);
+
+  invar_note(ctx, "a = %d, never = %d, sure = %d", a, never, sure);
+
+  return a < 5 && !never && sure;
+}
+
+UNIT_TEST(check_certain) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, certain) == FAIL);
+  CHECK_SHOWS(out, "a = 5, never = 0, sure = 1");
+
+  return true;
+}
+
+UNIT_TEST(bernoulli_replay) {
+  uint64_t             w[] = {1, 0};
+  struct tape          t   = tinit(2, w);
+  struct invar_context c   = {.t = &t};
+
+  t.len = 2;
+  trewind(&t);
+
+  UNIT_CHECK(!invar_draw_bernoulli(&c, 0));
+  UNIT_CHECK(invar_draw_bernoulli(&c, 100));
+
+  UNIT_CHECK(!invar_draw_bernoulli(&c, 100));
+  UNIT_CHECK(t.overrun);
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
     UNIT(check_signal),
 
+    UNIT(check_certain),
+    UNIT(bernoulli_replay),
     {0},
 };
 
