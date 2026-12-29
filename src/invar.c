@@ -1151,6 +1151,7 @@ struct options {
   bool     single;   // if we are only running one property
   bool     dump;     // if we are dumping a tape
   bool     once;     // if we are only running the first iteration
+  bool     plain;    // if we are leaving out color
   uint64_t first;    // first iteration to run
 
   struct invar_config env;
@@ -1167,7 +1168,29 @@ struct printer {
   FILE                 *stream;
   const char           *cmd;
   const struct options *o;
+  bool                  color;
 };
+
+#define RESET  "\033[0m"
+#define BOLD   "\033[1m"
+#define RED    "\033[1;31m"
+#define GREEN  "\033[1;32m"
+#define YELLOW "\033[1;33m"
+
+/* Whether to color a stream. It must be a terminal that is able to, and neither
+ * the flag nor a NO_COLOR that holds anything (no-color.org) may forbid it. */
+static bool colored(FILE *stream, bool plain) {
+  const char *no = getenv("NO_COLOR"), *term = getenv("TERM");
+
+  if (plain || (no && *no)) return false;
+
+  return term && strcmp(term, "dumb") && isatty(fileno(stream));
+}
+
+/* Return the code for a style, or nothing if we are leaving out color. */
+static const char *style(const struct printer *pr, const char *code) {
+  return pr->color ? code : "";
+}
 
 /* Whatever belongs to a property lines up with its name. */
 #define MARGIN "     "
@@ -1176,7 +1199,8 @@ struct printer {
 static void phead(const struct printer *pr, const char *name, uint64_t seed) {
   if (pr->o->single) return;
 
-  fprintf(pr->stream, "Verifying '%s' (seed: 0x%016" PRIx64, name, seed);
+  fprintf(pr->stream, "Verifying '%s%s%s' (seed: 0x%016" PRIx64,
+          style(pr, BOLD), name, style(pr, RESET), seed);
 
   const char *sep = ", patterns: ";
   for (char **p = pr->o->patterns; p && *p; p++, sep = ", ")
@@ -1188,14 +1212,17 @@ static void phead(const struct printer *pr, const char *name, uint64_t seed) {
 /* Print the verdict of a property. */
 static void pstatus(const struct printer *pr, enum verdict v,
                     const char *name) {
-  const char *const label[] = {
-      [FAIL] = "FAIL",
-      [OK]   = "OK",
-      [SKIP] = "SKIP",
-      [ERR]  = "ERR",
+  const struct {
+    const char *label, *code;
+  } s[] = {
+      [FAIL] = {"FAIL", RED   },
+      [OK]   = {"OK",   GREEN },
+      [SKIP] = {"SKIP", YELLOW},
+      [ERR]  = {"ERR",  RED   },
   };
 
-  fprintf(pr->stream, "%-4s %s\n", label[v], name);
+  fprintf(pr->stream, "%s%-4s%s %s%s%s\n", style(pr, s[v].code), s[v].label,
+          style(pr, RESET), style(pr, BOLD), name, style(pr, RESET));
 }
 
 /* Print a detail of a property. */
@@ -1489,7 +1516,8 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
           "                              cannot be combined with --seed and\n"
           "                              requires a single property name\n"
           "\n"
-          "       --no-fork              do not run in a child process\n",
+          "       --no-fork              do not run in a child process\n"
+          "       --no-color             do not color the report\n",
           cmd);
 
   exit(code);
@@ -1516,7 +1544,7 @@ static bool uparse(const char *str, uint64_t *out, uintmax_t max,
 }
 
 /* Options without a short flag, which must not collide with a character. */
-enum { OPT_NOFORK = UCHAR_MAX + 1, OPT_VERSION };
+enum { OPT_NOFORK = UCHAR_MAX + 1, OPT_NOCOLOR, OPT_VERSION };
 
 static struct options parse(int argc, char *argv[]) {
 
@@ -1527,15 +1555,16 @@ static struct options parse(int argc, char *argv[]) {
   const char *tape = NULL;
 
   struct option long_options[] = {
-      {"seed",    required_argument, NULL, 's'        },
-      {"trials",  required_argument, NULL, 't'        },
-      {"replays", required_argument, NULL, 'r'        },
-      {"dump",    no_argument,       NULL, 'd'        },
-      {"load",    required_argument, NULL, 'l'        },
-      {"no-fork", no_argument,       NULL, OPT_NOFORK },
-      {"help",    no_argument,       NULL, 'h'        },
-      {"version", no_argument,       NULL, OPT_VERSION},
-      {NULL,      0,                 NULL, 0          },
+      {"seed",     required_argument, NULL, 's'        },
+      {"trials",   required_argument, NULL, 't'        },
+      {"replays",  required_argument, NULL, 'r'        },
+      {"dump",     no_argument,       NULL, 'd'        },
+      {"load",     required_argument, NULL, 'l'        },
+      {"no-fork",  no_argument,       NULL, OPT_NOFORK },
+      {"no-color", no_argument,       NULL, OPT_NOCOLOR},
+      {"help",     no_argument,       NULL, 'h'        },
+      {"version",  no_argument,       NULL, OPT_VERSION},
+      {NULL,       0,                 NULL, 0          },
   };
 
   while ((opt = getopt_long(argc, argv, "hs:t:r:dl:", long_options, NULL)) !=
@@ -1543,6 +1572,10 @@ static struct options parse(int argc, char *argv[]) {
     switch (opt) {
     case OPT_NOFORK:
       opts.env.inprocess = true;
+      break;
+
+    case OPT_NOCOLOR:
+      opts.plain = true;
       break;
 
     case 'h':
@@ -1675,10 +1708,12 @@ int invar_entry(const struct invar_specification *spec, int argc,
 
   // Dumping leaves stdout to the tape. When there is none, the report explains
   // why on stderr.
-  struct printer pr = {
-      .stream = o.dump ? stderr : stdout,
+  FILE          *stream = o.dump ? stderr : stdout;
+  struct printer pr     = {
+      .stream = stream,
       .cmd    = argv[0],
       .o      = &o,
+      .color  = colored(stream, o.plain),
   };
 
   int rc = verify(spec->name, runseed, props, &o, &pr);

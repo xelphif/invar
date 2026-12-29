@@ -142,6 +142,10 @@ expect 0 "$B/bst" --help
 expect 0 "$B/bst" --version
 shows "invar $(sed -n 's/.*INVAR_VERSION "\(.*\)"/\1/p' include/invar.h)" "$B/bst" --version
 
+# color, which never ends up in a pipe or a file
+expect 0 "$B/bst" -t 5 --no-color
+hides "$(printf '\033')" echo "$all"
+
 # globbing
 expect 2 "$B/failures" foobar*
 shows "no properties match" "$B/failures" foobar*

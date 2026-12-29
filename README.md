@@ -132,6 +132,7 @@ $ ./spec 'vec_*'
 | `-d`, `--dump` | print the shrunken choice sequence in base64 |
 | `-l`, `--load <base64>` | run a property on a dumped choice sequence |
 | `--no-fork` | do not run in a child process |
+| `--no-color` | do not color the report |
 | `-h`, `--help` | display the help message |
 | `--version` | display the version of `invar` |
 
@@ -147,6 +148,8 @@ The exit code is 0 if every property passed, 1 if any property did not, and 2 fo
 | `ERR` | the child process exited abnormally after the predicate returned (e.g. a sanitizer found a leak) |
 
 A leak is only noticed when a child process exits, after many trials. The harness then looks for a single trial that causes the error, and shrinks it as it would any other failure. If it takes several trials to cause the error, the report has no counterexample. An expected signal ends the process before it can look for leaks, so any leak before it goes unnoticed.
+
+Verdicts and names are colored if the report goes to a terminal. We can turn this off with `--no-color` or by setting `NO_COLOR` in the environment, and it is off if `TERM` is unset or `dumb`.
 
 ### Reproducing failures
 

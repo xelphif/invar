@@ -93,6 +93,61 @@ UNIT_TEST(check_signal) {
 }
 
 /*
+ * color
+ */
+
+/* Verdicts and names are styled, and nothing else is. */
+UNIT_TEST(color_report) {
+  char  out[REPORT_LEN] = {0};
+  FILE *stream          = fmemopen(out, REPORT_LEN - 1, "w");
+  UNIT_CHECK(stream);
+
+  struct options o  = {0};
+  struct printer pr = {.stream = stream, .o = &o, .color = true};
+  phead(&pr, "spec", 1);
+  pstatus(&pr, OK, "a");
+  pstatus(&pr, FAIL, "b");
+  pfield(&pr, "seed", "%d", 1);
+  fclose(stream);
+
+  UNIT_CHECK(!strcmp(out, "Verifying '\033[1mspec\033[0m' "
+                          "(seed: 0x0000000000000001)\n"
+                          "\033[1;32mOK  \033[0m \033[1ma\033[0m\n"
+                          "\033[1;31mFAIL\033[0m \033[1mb\033[0m\n"
+                          "     seed: 1\n"),
+             "report: %s", out);
+
+  return true;
+}
+
+/* We only color a capable terminal, and only if nobody objects. */
+UNIT_TEST(color_allowed) {
+  FILE *term = fopen("/dev/ptmx", "w"), *file = tmpfile();
+  UNIT_CHECK(term && file);
+
+  unsetenv("NO_COLOR");
+  setenv("TERM", "xterm", 1);
+  UNIT_CHECK(colored(term, false));
+  UNIT_CHECK(!colored(term, true));
+  UNIT_CHECK(!colored(file, false));
+
+  setenv("NO_COLOR", "1", 1);
+  UNIT_CHECK(!colored(term, false));
+  setenv("NO_COLOR", "", 1);
+  UNIT_CHECK(colored(term, false));
+
+  setenv("TERM", "dumb", 1);
+  UNIT_CHECK(!colored(term, false));
+  unsetenv("TERM");
+  UNIT_CHECK(!colored(term, false));
+
+  fclose(term);
+  fclose(file);
+
+  return true;
+}
+
+/*
  * regressions
  */
 
@@ -1353,6 +1408,8 @@ struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
     UNIT(check_signal),
+    UNIT(color_report),
+    UNIT(color_allowed),
 
     UNIT(check_certain),
     UNIT(bernoulli_replay),
