@@ -1131,6 +1131,8 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
   exit(code);
 }
 
+/* Parse an unsigned number no larger than `max`, which ends at `delimiter` or
+ * at the end of the string. */
 static bool uparse(const char *str, uint64_t *out, uintmax_t max,
                    char delimiter, int base) {
   if (str == NULL || str[0] == '\0') return false;
@@ -1149,15 +1151,15 @@ static bool uparse(const char *str, uint64_t *out, uintmax_t max,
   return true;
 }
 
-enum opts {
-  OPT_NOFORK = UCHAR_MAX + 1,
-};
+/* Options without a short flag, which must not collide with a character. */
+enum { OPT_NOFORK = UCHAR_MAX + 1 };
 
 static struct options parse(int argc, char *argv[]) {
 
   struct options opts = {0};
 
   int         opt;
+  uint64_t    n;
   bool        iter = false;
   const char *tape = NULL;
 
@@ -1200,7 +1202,6 @@ static struct options parse(int argc, char *argv[]) {
       break;
 
     case 't':
-      uint64_t n = 0;
       if (!uparse(optarg, &n, INT_MAX, 0, 10) || n == 0)
         usage(stderr, argv[0], 2, "invalid trial count: %s", optarg);
 
@@ -1208,11 +1209,10 @@ static struct options parse(int argc, char *argv[]) {
       break;
 
     case 'r':
-      uint64_t x = 0;
-      if (!uparse(optarg, &x, INT_MAX, 0, 10) || x < 1)
+      if (!uparse(optarg, &n, INT_MAX, 0, 10) || n == 0)
         usage(stderr, argv[0], 2, "invalid replay count: %s", optarg);
 
-      opts.env.replays = x;
+      opts.env.replays = n;
       break;
 
     case 'd':
@@ -1231,9 +1231,7 @@ static struct options parse(int argc, char *argv[]) {
     }
   }
 
-  if (iter) {
-    opts.env.trials = 1;
-  }
+  if (iter) opts.env.trials = 1;
 
   if (argc - optind == 1 && !strpbrk(argv[optind], "*?[\\")) opts.single = true;
 
