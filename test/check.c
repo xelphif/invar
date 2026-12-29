@@ -178,6 +178,23 @@ UNIT_TEST(check_load_longer) {
   return true;
 }
 
+UNIT_TEST(config_capacity) {
+  struct invar_config c = {.trials = 1, .capacity = 1};
+  UNIT_CHECK(cfgvalid(c));
+
+  c.capacity = 0;
+  UNIT_CHECK(!cfgvalid(c));
+
+  c.capacity = -1;
+  UNIT_CHECK(!cfgvalid(c));
+
+  // the smallest capacity whose words alone wrap around
+  c.capacity = SIZE_MAX / sizeof(uint64_t) + 1;
+  UNIT_CHECK(!cfgvalid(c));
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -188,6 +205,7 @@ struct utest tests[] = {
     UNIT(check_bad_note),
     UNIT(check_timeout),
     UNIT(check_load_longer),
+    UNIT(config_capacity),
     {0},
 };
 

@@ -985,8 +985,11 @@ static struct invar_config resolve(const struct invar_property *p,
   return c;
 }
 
+/* Capacity is limited by the size in bytes of the shared memory region, which
+ * must not wrap around. */
 static bool cfgvalid(struct invar_config c) {
-  return c.trials > 0 && c.capacity > 0;
+  return c.trials > 0 && c.capacity > 0 &&
+         c.capacity <= (SIZE_MAX - sizeof(struct shared)) / sizeof(uint64_t);
 }
 
 /*
