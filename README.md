@@ -176,6 +176,7 @@ Predicates and generators draw their data from the following:
 | `invar_draw_u8`, `_u16`, `_u32`, `_u64` | an unsigned integer over the full range of the type |
 | `invar_draw_i8`, `_i16`, `_i32`, `_i64` | a signed integer over the full range of the type |
 | `invar_draw_range(ctx, min, max)` | an integer in `[min, max]` |
+| `invar_draw_float(ctx, min, max)` | a finite `double` in `[min, max]` |
 | `invar_draw_bool(ctx)` | a boolean |
 | `invar_draw_bernoulli(ctx, p)` | `true` with a probability of `p` percent, where 0 and 100 are certain |
 
@@ -185,7 +186,7 @@ In order for the harness to shrink and reproduce our failures, we must take care
 
 - **They are deterministic.** All randomness must come from `ctx`. Before shrinking, the harness replays a failure to test this, and reports the property as flaky without shrinking it if the outcome changes.
 - **Zero is the simplest choice.** The shrinker lowers draws towards zero, and a tape that has run out returns only zeroes. A draw of zero should therefore terminate a structure (e.g. a list stops adding elements or a tree stops branching), otherwise a generator may never halt.
-- **Smaller draws yield simpler values.** The shrinker lowers a word with a binary search, which works best when a failure at some value implies a failure at every larger one. Signed draws shrink towards zero, and prefer a positive integer over a negative one.
+- **Smaller draws yield simpler values.** The shrinker lowers a word with a binary search, which works best when a failure at some value implies a failure at every larger one. Signed draws shrink towards zero, and prefer a positive integer over a negative one. Floats prefer whole numbers as well.
 
 Consequently, a counterexample is a *local* minimum: the shrinker could not simplify it any further, but a simpler one may exist.
 
@@ -258,7 +259,7 @@ We must keep in mind that without process isolation, a crash or a timeout within
 
 ## Limitations
 
-- There are no float primitives, nor any generator combinators.
+- Floats are always finite, and there are no generator combinators.
 - Draws are not uniform, and there is no way to ask for one that is. Bounded draws also use a modulo.
 - The harness is not portable outside of Linux/POSIX systems.
 

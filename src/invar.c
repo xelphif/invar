@@ -19,6 +19,7 @@
 #include <getopt.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <math.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -473,6 +474,37 @@ int32_t invar_draw_i32(struct invar_context *ctx) {
 }
 int64_t invar_draw_i64(struct invar_context *ctx) {
   return invar_draw_range(ctx, INT64_MIN, INT64_MAX);
+}
+
+/* How many steps fit in a span, limited to what a double can count exactly. */
+static int64_t steps(double span, double step) {
+  double n = span / step;
+
+  return n < 0x1p53 ? (int64_t)n : INT64_C(1) << 53;
+}
+
+/* Scaling a random integer into the range would shrink to values that only
+ * differ from a round number in their last digits. We draw the size of a step
+ * and the number of steps to take from zero instead, so that a small word is a
+ * number with few digits. */
+double invar_draw_float(struct invar_context *ctx, double min, double max) {
+  if (!isfinite(min) || !isfinite(max) || min > max)
+    die("float range must be finite with min <= max");
+
+  double origin = min > 0 ? min : max < 0 ? max : 0;
+  double below = origin - min, above = max - origin;
+
+  // A step is 1 at first, unless the range is too wide or too narrow for that.
+  int e;
+  frexp(below > above ? below : above, &e);
+  e = e > 53 ? e - 53 : e < 0 ? e : 0;
+
+  double  step = ldexp(1, e - (int)draw(ctx->t, 63));
+  int64_t n    = invar_draw_range(ctx, -steps(below, step), steps(above, step));
+  double  x    = origin + n * step;
+
+  // The sum may be rounded past a bound.
+  return x < min ? min : x > max ? max : x;
 }
 
 /* Record 'note' calls into notes buffer in shared memory, which display

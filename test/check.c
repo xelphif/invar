@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <float.h>
 #include <sys/stat.h>
 
 #include "invar.c"
@@ -604,6 +605,86 @@ UNIT_TEST(draw_signed_edges) {
   return true;
 }
 
+/*
+ * floats
+ */
+
+INVAR_PROPERTY(float_above) {
+  double x = invar_draw_float(ctx, -100, 100);
+  invar_note(ctx, "x = %g", x);
+
+  return x <= 2.3;
+}
+
+INVAR_PROPERTY(float_whole) {
+  double x = invar_draw_float(ctx, -100, 100);
+  invar_note(ctx, "x = %g", x);
+
+  return x == (int)x;
+}
+
+/* Only fails when a sum is rounded, which takes every digit of a double. */
+INVAR_PROPERTY(float_associative) {
+  double a = invar_draw_float(ctx, 0, 1);
+  double b = invar_draw_float(ctx, 0, 1);
+  double c = invar_draw_float(ctx, 0, 1);
+
+  return (a + b) + c == a + (b + c);
+}
+
+UNIT_TEST(float_shrinks) {
+  char out[REPORT_LEN];
+
+  UNIT_CHECK(REPORT(out, float_above) == FAIL);
+  CHECK_SHOWS(out, "x = 3\n");
+
+  UNIT_CHECK(REPORT(out, float_whole) == FAIL);
+  CHECK_SHOWS(out, "x = 0.5\n");
+
+  UNIT_CHECK(REPORT(out, float_associative, .trials = 5000) == FAIL);
+
+  return true;
+}
+
+/* Stays in range no matter how wide, narrow, or far from zero it is. */
+UNIT_TEST(float_bounds) {
+  uint64_t             w[2];
+  struct tape          t = tinit(2, w);
+  struct invar_context c = {.t = &t};
+
+  const double ranges[][2] = {
+      {0,        1       },
+      {-1,       1       },
+      {0.1,      0.2     },
+      {-0.2,     -0.1    },
+      {-1e300,   1e300   },
+      {1e-300,   2e-300  },
+      {1e15,     1e15 + 1},
+      {5,        5       },
+      {-DBL_MAX, DBL_MAX },
+      {0,        5e-324  }
+  };
+
+  for (size_t i = 0; i < sizeof(ranges) / sizeof(*ranges); i++) {
+    double min = ranges[i][0], max = ranges[i][1], first = 0;
+    bool   varies = false;
+
+    for (int j = 0; j < 2000; j++) {
+      tseed(&t, mix(i, j));
+
+      double x = invar_draw_float(&c, min, max);
+      UNIT_CHECK(x >= min && x <= max, "%g not in [%g, %g]", x, min, max);
+
+      if (j == 0) first = x;
+      varies |= x != first;
+    }
+
+    UNIT_CHECK(varies == (min != max), "[%g, %g]", min, max);
+  }
+
+  return true;
+}
+
 struct utest tests[] = {
     UNIT(check_fail),
     UNIT(check_skip),
@@ -630,6 +711,8 @@ struct utest tests[] = {
     UNIT(range_shrinks_to_zero),
     UNIT(range_words),
     UNIT(draw_signed_edges),
+    UNIT(float_shrinks),
+    UNIT(float_bounds),
     {0},
 };
 

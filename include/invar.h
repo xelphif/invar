@@ -140,6 +140,11 @@ bool invar_draw_bernoulli(struct invar_context *ctx, uint64_t p);
  * if zero is not in range. Aborts if min > max. */
 int64_t invar_draw_range(struct invar_context *ctx, int64_t min, int64_t max);
 
+/* Draw a finite double in [min, max]. Shrinks towards zero as invar_draw_range
+ * does, and prefers whole numbers, then halves, and so on. Aborts if either
+ * bound is not finite or if min > max. */
+double invar_draw_float(struct invar_context *ctx, double min, double max);
+
 /*
  * specification: full definition of the properties of an object.
  */
