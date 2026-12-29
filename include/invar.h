@@ -6,6 +6,9 @@
 #ifndef INVAR_H
 #define INVAR_H
 
+/* Projects hold a copy of invar, so this tells which one they have. */
+#define INVAR_VERSION "0.1.0"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

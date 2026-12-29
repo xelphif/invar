@@ -120,6 +120,10 @@ expect 2 "$B/bst" -t 300abc
 expect 2 "$B/bst" -r 0
 expect 2 "$B/bst" -r abc
 
+# version
+expect 0 "$B/bst" --help
+shows "invar $(sed -n 's/.*INVAR_VERSION "\(.*\)"/\1/p' include/invar.h)" "$B/bst" --help
+
 # globbing
 expect 2 "$B/failures" foobar*
 shows "no properties match" "$B/failures" foobar*

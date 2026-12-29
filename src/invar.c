@@ -1503,7 +1503,9 @@ static void usage(FILE *stream, const char *cmd, int code, const char *fmt,
           "                              cannot be combined with --seed and\n"
           "                              requires a single property name\n"
           "\n"
-          "       --no-fork              do not run in a child process\n",
+          "       --no-fork              do not run in a child process\n"
+          "\n"
+          "invar " INVAR_VERSION "\n",
           cmd);
 
   exit(code);
