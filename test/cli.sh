@@ -139,6 +139,8 @@ shows "n = 1, a = 251" "$B/failures" cut_list -s 0x1234
 shows "+gAAAAAAAAA=" "$B/failures" must_fail_later --load="+gAAAAAAAAA=" --dump
 shows "AQAAAAAAAAD7AAAAAAAAAA==" "$B/failures" cut_list --dump
 hides "cut_list" "$B/failures" cut_list --dump
+shows "flaky" "$B/failures" must_be_flaky --dump
+shows "discards: 100" "$B/failures" must_give_up --dump
 
 expect 2 "$B/failures" *_word --dump
 shows "dump/load operations require a single property selection" "$B/failures" *_word --dump

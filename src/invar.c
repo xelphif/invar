@@ -882,13 +882,13 @@ static void pstatus(const struct printer *pr, enum verdict v,
   fprintf(pr->stream, "%-*s %s\n", INDENT, str, name);
 }
 
-static void pdump(const struct printer *pr, const struct tape *t) {
+static void pdump(const struct tape *t) {
   char *str = malloc(b64size(t->len) + 1);
 
   if (!str) die("could not allocate buffer for tape dump");
 
   b64enc(str, t->w, t->len);
-  fprintf(pr->stream, "%s\n", str);
+  puts(str);
 
   free(str);
 }
@@ -1076,9 +1076,9 @@ static enum verdict check(const struct options        *opts,
     }
   }
 
-  if (opts->dump) {
-    if (base.v == FAIL && !flaky) pdump(pr, t);
-  } else
+  if (opts->dump && base.v == FAIL && !flaky)
+    pdump(t);
+  else
     pprop(pr, prop, &base, shm, flaky);
 
   shmfree(shm, prop->cfg.capacity);
@@ -1321,8 +1321,10 @@ int invar_entry(const struct invar_specification *spec, int argc,
   if (o.w && o.len > props[0].cfg.capacity)
     usage(stderr, argv[0], 2, "loaded tape larger than capacity");
 
+  // Dumping leaves stdout to the tape. When there is none, the report explains
+  // why on stderr.
   struct printer pr = {
-      .stream = stdout,
+      .stream = o.dump ? stderr : stdout,
       .cmd    = argv[0],
       .o      = &o,
   };
