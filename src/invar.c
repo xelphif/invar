@@ -529,22 +529,18 @@ static void isolate(trial_fn fn, struct trial *tr) {
 
   if (pid == -1) die("failed to read status from child: %s", strerror(errno));
 
-  bool signaled = WIFSIGNALED(status), exited = WIFEXITED(status);
+  bool signaled = WIFSIGNALED(status);
 
-  if (signaled) r->code = WTERMSIG(status);
-  if (exited) r->code = WEXITSTATUS(status);
+  r->code = signaled ? WTERMSIG(status) : WEXITSTATUS(status);
 
   // The child process may crash after the predicate has already returned (due
   // to, say, a leak), so if we notice a signal or nonzero exit code after the
   // fact, we mark the run as an error, which takes precedence over a regular
   // predicate failure, to inspect further. If the trials are run inprocess,
   // leaks are aborted via sanitizer.
-  if (r->e == RETURNED && (signaled || r->code != 0)) r->v = ERR;
+  if (r->e == RETURNED && r->code != 0) r->v = ERR;
 
-  if (r->e == PENDING) {
-    if (signaled) r->e = SIGNALED;
-    if (exited) r->e = EXITED;
-  }
+  if (r->e == PENDING) r->e = signaled ? SIGNALED : EXITED;
 }
 
 static struct result execute(trial_fn fn, struct trial *tr) {
