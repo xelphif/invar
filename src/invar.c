@@ -39,6 +39,9 @@
 
 #define NOTES_LEN 4096
 
+/* Candidates that the shrinker remembers. */
+#define SEEN_LEN 4096
+
 /* Each end of a range that holds more than EDGE_MIN values is proposed once in
  * every EDGE_ODDS draws. */
 #define EDGE_MIN  64
@@ -760,7 +763,22 @@ struct shrinker {
 
   struct tape best;
   struct tape scratch;
+
+  uint64_t seen[SEEN_LEN]; // Hashes of candidates that were evaluated.
 };
+
+/* Whether a tape was evaluated before, recording it if not. Older hashes are
+ * overwritten, in which case a tape is merely evaluated again. */
+static bool isseen(struct shrinker *s, const struct tape *t) {
+  uint64_t h = mix(t->len, 0);
+  for (size_t i = 0; i < t->len; i++)
+    h = mix(h ^ t->w[i], i);
+
+  if (s->seen[h % SEEN_LEN] == h) return true;
+
+  s->seen[h % SEEN_LEN] = h;
+  return false;
+}
 
 /* Copy the best tape into scratch, ready to be edited and considered. */
 static struct tape *candidate(struct shrinker *s) {
@@ -777,7 +795,7 @@ static bool consider(struct shrinker *s) {
   struct tape *best    = &s->best;
   struct tape *scratch = &s->scratch;
 
-  if (tcmp(scratch, best) >= 0) return false;
+  if (tcmp(scratch, best) >= 0 || isseen(s, scratch)) return false;
 
   tload(t, scratch->w, scratch->len);
   if (!resulteq(s->base, execute(replay, s->tr))) return false;
